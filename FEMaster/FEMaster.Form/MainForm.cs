@@ -96,6 +96,7 @@ namespace FEMaster.Form
             {
                 SetAnalysisRunning(false);
                 UpdateUi();
+                propertyGrid.Refresh(); // shows results too
                 scene.Invalidate();
                 statusLabel.Text = message;
             }

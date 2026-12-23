@@ -327,6 +327,8 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("The thickness must be positive.");
             if (!(WheelSpacing >= 0) || double.IsInfinity(WheelSpacing))
                 throw new InvalidOperationException("The distance of the wheels cannot be negative.");
+            foreach (double k in new[] { AsphaltFatigue.K1, AsphaltFatigue.K2, SubgradeFatigue.K1, SubgradeFatigue.K2 })
+                if (!(k >= 0) || double.IsInfinity(k)) throw new InvalidOperationException("A fatigue constant cannot be negative.");
         }
 
         private void Validate(Layer l)
@@ -539,6 +541,16 @@ namespace FEMaster.Core
             sb.AppendLine("Number of Variables: " + NodesNo * 2);
             sb.AppendLine("");
 
+            if (AsphaltStrain is { } asphalt)
+                sb.AppendLine($"Largest horizontal tension at the bottom of the asphalt: {asphalt.Strain} at x = {asphalt.X}" + Life(AsphaltFatigue, asphalt.Strain));
+            if (SubgradeStrain is { } subgrade)
+                sb.AppendLine($"Largest vertical compression at the top of the subgrade: {subgrade.Strain} at x = {subgrade.X}" + Life(SubgradeFatigue, subgrade.Strain));
+            if (AllowedRepetitions is { } allowed) sb.AppendLine($"Allowed load repetitions: {allowed:G4}");
+            if (AsphaltStrain != null) sb.AppendLine("");
+
+            static string Life(FatigueLaw law, double strain)
+                => law.IsSet ? $"; N = {law.K1} * strain^-{law.K2} = {law.Repetitions(strain):G4}" : "";
+
             // Deformations
 
             sb.AppendLine("Deformations:");
@@ -721,6 +733,11 @@ namespace FEMaster.Core
                     model.IsMeshGenerated = parts[2] == "1";
                 }
                 else if (parts.Length == 2 && parts[0] == "wheels") model.WheelSpacing = Number(parts[1]);
+                else if (parts.Length == 5 && parts[0] == "fatigue")
+                {
+                    model.AsphaltFatigue = new FatigueLaw(Number(parts[1]), Number(parts[2]));
+                    model.SubgradeFatigue = new FatigueLaw(Number(parts[3]), Number(parts[4]));
+                }
                 else if (parts.Length == 1 && parts[0] == "quadratic") model.QuadraticElements = true;
                 else if (parts.Length == 7 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
@@ -764,6 +781,8 @@ namespace FEMaster.Core
             Line($"{NodesNo}, {ElementsNo}, {LoadsNo}, {SupportsNo}, {YoungModulus:R}, {PoissonRatio:R}, {Thickness:R}, {(int)ProblemType}");
             Line($"{Directive}mesh {MeshSize:R} {(IsMeshGenerated ? 1 : 0)}");
             if (QuadraticElements) writer.WriteLine(Directive + "quadratic");
+            if (AsphaltFatigue != default || SubgradeFatigue != default)
+                Line($"{Directive}fatigue {AsphaltFatigue.K1:R} {AsphaltFatigue.K2:R} {SubgradeFatigue.K1:R} {SubgradeFatigue.K2:R}");
             if (WheelSpacing != 0) Line($"{Directive}wheels {WheelSpacing:R}");
             foreach (var l in Layers)
                 Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");

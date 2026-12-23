@@ -513,17 +513,61 @@ namespace FEMaster.Tests
             Assert.InRange(deflection / (2 * (1 - nu * nu) * q * a / e), 0.99, 1.01);
         }
 
+        // Strains from layered elastic theory; the repetitions follow from the formula by hand.
+        [Theory]
+        [InlineData(0, 183.9e-6, 507.7e-6)]
+        [InlineData(360, 266.79e-6, 874.8e-6)]
+        public void PavementLifeFollowsFromTheLargestStrains(double spacing, double asphalt, double subgrade)
+        {
+            var m = Sample("pavement");
+            m.WheelSpacing = spacing;
+            Assert.Null(m.AsphaltStrain);
+            m.Analyse();
+            Assert.InRange(m.AsphaltStrain.Value.Strain / asphalt, 0.99, 1.01);
+            Assert.InRange(m.SubgradeStrain.Value.Strain / subgrade, 0.99, 1.01);
+            Assert.InRange(m.AsphaltStrain.Value.X, spacing / 2 - 30, spacing / 2 + 30);
+            Assert.InRange(m.SubgradeStrain.Value.X, spacing / 2 - 60, spacing / 2 + 60);
+            Assert.Null(m.AllowedRepetitions);
+
+            m.AsphaltFatigue = new FatigueLaw(1e-6, 3);
+            double byAsphalt = 1e-6 / Math.Pow(m.AsphaltStrain.Value.Strain, 3);
+            Assert.Equal(1, m.AllowedRepetitions.Value / byAsphalt, 9);
+            m.SubgradeFatigue = new FatigueLaw(1e-10, 4);
+            double bySubgrade = 1e-10 / Math.Pow(m.SubgradeStrain.Value.Strain, 4);
+            Assert.Equal(1, m.AllowedRepetitions.Value / Math.Min(byAsphalt, bySubgrade), 9);
+            Assert.Contains("Allowed load repetitions", m.Report());
+        }
+
+        [Fact]
+        public void FatigueConstantsKeepTheResults()
+        {
+            var editor = new ModelEditor();
+            editor.Open(Sample("pavement"));
+            editor.Model.Analyse();
+            editor.Apply(m => m.AsphaltFatigue = new FatigueLaw(2, 3), keepResults: true);
+            Assert.True(editor.Model.HasResults);
+            editor.Apply(m => m.Thickness = 2);
+            Assert.False(editor.Model.HasResults);
+            Assert.True(double.IsPositiveInfinity(new FatigueLaw(2, 3).Repetitions(-1e-5)));
+            editor.Model.SubgradeFatigue = new FatigueLaw(-1, 3);
+            Assert.Throws<InvalidOperationException>(() => editor.Model.ValidateMaterial());
+        }
+
         [Fact]
         public void ElementTypeAndWheelsAreSaved()
         {
             var m = Meshed(2, Rect(0, 0, 10, 10));
             m.QuadraticElements = true;
             m.WheelSpacing = 3.5;
+            m.AsphaltFatigue = new FatigueLaw(1.5e-7, 3.25);
+            m.SubgradeFatigue = new FatigueLaw(2, 4);
             var text = new StringWriter();
             m.Write(text);
             var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
             Assert.True(back.QuadraticElements);
             Assert.Equal(3.5, back.WheelSpacing);
+            Assert.Equal(m.AsphaltFatigue, back.AsphaltFatigue);
+            Assert.Equal(m.SubgradeFatigue, back.SubgradeFatigue);
         }
 
         [Fact]
