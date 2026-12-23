@@ -20,6 +20,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
 - **Model Definition**
   - Draw polygons, rectangles and circles on a snap grid; a shape inside another one is a hole
   - Put supports, forces and pressure on an edge or corner with one click; they stay on the outline when the mesh changes
+  - Infinite edges for ground that goes on beyond the model
   - Generate the mesh from the outlines; it follows when an outline point is moved
   - Horizontal layers with their own material and element size; the mesh follows their borders
   - Move or delete nodes, edit supports, loads and material, with undo and redo
@@ -50,7 +51,7 @@ A three-layer road pavement under a wheel load (`Samples/pavement.fem`), radial 
 ![Pavement](assets/pavement.png)
 
 Units are mm and MPa. Asphalt 150 mm (E = 5000, ν = 0.35), granular base 300 mm (E = 300, ν = 0.35), subgrade (E = 50, ν = 0.4)
-down to a rigid base at 3 m; 0.7 MPa on a circle of 150 mm radius; layers fully bonded.
+going on to infinity; 0.7 MPa on a circle of 150 mm radius; layers fully bonded.
 
 ## Architecture
 
@@ -99,6 +100,10 @@ For single nodes: select them first (click, drag a box, or double-click an edge)
 
 **Axisymmetric problems:** x is the radius (r) and y the axis of revolution (z). Draw half of the section at x >= 0.
 Forces are totals for the full ring. Points on the axis cannot move radially; this needs no support.
+
+**Infinite ground:** click the outer edges with the **Infinite** tool instead of supporting them. Displacements then fall as 1 / distance from the load
+beyond these edges, which suits a load on a half-space. The edges must be opposite the load. What the infinite part carries is not listed among the reactions.
+In plane problems a load that is not balanced has no finite displacement in an infinite body, so only stresses and differences of displacement are meaningful there.
 
 **Layers:** open *Layers* in the panel on the right. Each layer runs from its *Top* (y) down to the next one; the project material fills what is above.
 

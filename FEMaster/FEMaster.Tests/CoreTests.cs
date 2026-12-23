@@ -262,19 +262,73 @@ namespace FEMaster.Tests
             }
         }
 
-        // Expected values: layered elastic theory (Hankel transform), bonded layers on a rigid base 3 m deep.
+        [Fact]
+        public void PressureInAHoleOfAnInfiniteBodyConvergesToTheory()
+        {
+            // The displacement p a^2 (1 + nu) / (E r) falls as 1 / r, just as in the infinite elements.
+            double Error(double size, double r)
+            {
+                var m = Meshed(size, Circle(20, 5, 8, 128), Circle(20, 5, 2, 128));
+                m.ProblemType = ProblemTypes.PlaneStrain;
+                m.Thickness = 3;
+                m.Conditions = new[] { new Condition(ConditionKind.Infinite, 0, 0, 128, 1, 0), new Condition(ConditionKind.Pressure, 1, 0, 128, 50, 0) };
+                m.Analyse();
+                double u = NodesWhere(m, n => Math.Abs(Math.Sqrt(Math.Pow(n.X - 20, 2) + Math.Pow(n.Y - 5, 2)) - r) < 1e-9)
+                    .Average(i => (m.GetDeformationX(i) * (m.Nodes[i].X - 20) + m.GetDeformationY(i) * (m.Nodes[i].Y - 5)) / r);
+                return Math.Abs(u / (50 * 4 * 1.3 / (m.YoungModulus * r)) - 1);
+            }
+            foreach (double r in new[] { 2.0, 8 })
+            {
+                double coarse = Error(0.8, r), fine = Error(0.2, r);
+                Assert.True(fine < 0.004 && fine < coarse / 2, $"r = {r}: {coarse} -> {fine}");
+            }
+        }
+
+        [Fact]
+        public void LoadOnAHalfSpaceAgreesWithBoussinesq()
+        {
+            const double q = 0.7, a = 1, e = 100, nu = 0.35;
+            var m = Meshed(0.15, new[] { (0.0, -12.0), (12, -12), (12, 0), (a, 0), (0, 0) });
+            m.ProblemType = ProblemTypes.Axisymmetric;
+            m.YoungModulus = e; m.PoissonRatio = nu;
+            m.Conditions = new[] { On(0, ConditionKind.Infinite, 1), On(1, ConditionKind.Infinite, 1), On(3, ConditionKind.Pressure, q) };
+            m.Analyse();
+            double deflection = -NodesWhere(m, n => n.X == 0 && n.Y == 0).Average(i => m.GetDeformationY(i));
+            Assert.InRange(deflection / (2 * (1 - nu * nu) * q * a / e), 0.98, 1.02);
+        }
+
+        [Fact]
+        public void InfiniteEdgeReplacesASupportAndMustFaceAwayFromTheLoad()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10));
+            m.SetCondition(On(0, ConditionKind.Support, 1, 1));
+            m.SetCondition(On(0, ConditionKind.Infinite, 1));
+            Assert.Equal(ConditionKind.Infinite, Assert.Single(m.Conditions).Kind);
+            Assert.Throws<InvalidOperationException>(() => m.Analyse()); // no load, so no direction to infinity
+
+            m.SetCondition(On(2, ConditionKind.Pressure, 1));
+            m.Analyse();
+            var text = new StringWriter();
+            m.Write(text);
+            Assert.Equal(m.Conditions, Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e).Conditions);
+
+            m.ClearResults();
+            m.SetCondition(On(2, ConditionKind.Infinite, 1)); // the load lies on this edge
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+            Assert.False(m.HasResults);
+        }
+
+        // Expected values: layered elastic theory (Hankel transform), bonded layers on an infinite subgrade.
         [Fact]
         public void PavementAgreesWithLayeredElasticTheory()
         {
             var m = Sample("pavement");
             m.Analyse();
-            Assert.Equal(-0.7 * Math.PI * 150 * 150, -m.Reactions.Where((_, i) => i % 2 == 1).Sum(), 3);
-
             double Near(Func<Node, bool> match, Func<int, double> value) => NodesWhere(m, match).Average(value);
             double deflection = -Near(n => n.X == 0 && n.Y == 0, i => m.GetDeformationY(i));
             double strain = Near(n => n.Y == -150 && n.X > 10 && n.X < 31, i => m.GetDeformationX(i) / m.Nodes[i].X);
-            Assert.InRange(deflection / 0.4682, 0.97, 1.03);
-            Assert.InRange(strain / 184.3e-6, 0.97, 1.03);
+            Assert.InRange(deflection / 0.5898, 0.97, 1.03);
+            Assert.InRange(strain / 183.9e-6, 0.97, 1.03);
         }
 
         [Fact]

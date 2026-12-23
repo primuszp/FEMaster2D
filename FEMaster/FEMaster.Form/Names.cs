@@ -31,6 +31,7 @@ namespace FEMaster.Form
             string value = c.Kind switch
             {
                 ConditionKind.Pressure => $"Pressure {c.X:G5}",
+                ConditionKind.Infinite => "Infinite",
                 ConditionKind.Force => "Force " + string.Join(", ",
                     new[] { (Name: x, Value: c.X), (Name: y, Value: c.Y) }.Where(f => f.Value != 0).Select(f => $"{f.Name}: {f.Value:G5}")),
                 _ => c.X != 0 && c.Y != 0 ? "Fixed" : "Fixed in " + (c.X != 0 ? x : y)

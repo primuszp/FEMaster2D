@@ -151,6 +151,7 @@ namespace FEMaster.Form
                 ModeButton(EditMode.Fixed, "Fixed", "Fix in both directions." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
+                ModeButton(EditMode.Infinite, "Infinite", "The ground continues to infinity beyond the edge, instead of a support. Point at an edge opposite the load and click. A second click removes it."),
                 ModeButton(EditMode.Force, "Force", "Total force, spread evenly over an edge, or on a corner." + onEdge),
                 ModeButton(EditMode.Pressure, "Pressure", "Pressure at right angles to an edge. Point at the edge and click.")
             };
@@ -191,7 +192,7 @@ namespace FEMaster.Form
         private void PickTool(EditMode mode)
         {
             var nodes = editTool.Selection;
-            if (nodes.Count == 0 || mode < EditMode.Fixed || mode == EditMode.Pressure)
+            if (nodes.Count == 0 || mode < EditMode.Fixed || mode >= EditMode.Pressure)
             {
                 SetMode(mode);
                 return;

@@ -55,11 +55,12 @@ namespace FEMaster.Form.Drawing
                 EditMode.FixX => (ConditionKind.Support, 1, 0),
                 EditMode.FixY => (ConditionKind.Support, 0, 1),
                 EditMode.Force => (ConditionKind.Force, 0, 0),
+                EditMode.Infinite => (ConditionKind.Infinite, 1, 0),
                 _ => (ConditionKind.Pressure, 0, 0)
             };
             var outlines = Outlines;
 
-            if (kind != ConditionKind.Pressure)
+            if (kind != ConditionKind.Pressure && kind != ConditionKind.Infinite)
                 for (int c = 0; c < outlines.Length; c++)
                     for (int i = 0; i < outlines[c].Length; i++)
                         if (Near(outlines[c][i], location) && IsCorner(outlines[c], i)) return new Condition(kind, c, i, 0, x, y);
@@ -109,7 +110,7 @@ namespace FEMaster.Form.Drawing
                 EditFailed?.Invoke(Outlines.Length == 0 ? "Draw an outline first." : "Click an edge or a corner of the outline.");
                 return;
             }
-            if (target.Kind == ConditionKind.Support)
+            if (!IsLoad(target))
             {
                 bool remove = IsPlaced(target);
                 SetCondition(remove ? target with { X = 0, Y = 0 } : target);
@@ -117,10 +118,13 @@ namespace FEMaster.Form.Drawing
             else EditCondition(Existing(target) ?? target);
         }
 
+        private static bool IsLoad(Condition c) => c.Kind == ConditionKind.Force || c.Kind == ConditionKind.Pressure;
+
         // A second click with the same support tool takes the support away.
         private bool IsPlaced(Condition support)
         {
             if (HasDrawing) return Existing(support) == support;
+            if (support.Kind == ConditionKind.Infinite) return false;
             var m = editor.Model;
             var fix = m.Supports.ToLookup(s => s.NodeNo - 1);
             return m.NodesOn(Outlines[support.Contour], support.First, support.Count).All(n =>
@@ -130,7 +134,7 @@ namespace FEMaster.Form.Drawing
         /// <summary>Asks for new values of a load and stores them; zero removes the load.</summary>
         public void EditCondition(Condition load)
         {
-            if (load.Kind != ConditionKind.Support && AskLoad?.Invoke(load) is { } value)
+            if (IsLoad(load) && AskLoad?.Invoke(load) is { } value)
                 SetCondition(load with { X = value.X, Y = value.Y });
         }
 
@@ -139,6 +143,8 @@ namespace FEMaster.Form.Drawing
             Try(() => editor.Apply(m =>
             {
                 if (HasDrawing) { m.SetCondition(c); return; }
+                if (c.Kind == ConditionKind.Infinite)
+                    throw new InvalidOperationException("An infinite edge needs a drawn outline; this mesh was imported without one.");
                 var outline = Outlines[c.Contour];
                 if (c.Kind == ConditionKind.Support) m.SetSupport(m.NodesOn(outline, c.First, c.Count), c.X != 0, c.Y != 0);
                 else m.SetLoads(m.ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y));
@@ -158,6 +164,7 @@ namespace FEMaster.Form.Drawing
             {
                 ConditionKind.Force => "Click to set the force",
                 ConditionKind.Pressure => "Click to set the pressure",
+                ConditionKind.Infinite => IsPlaced(hover) ? "Click to end the ground here" : "Click to continue to infinity",
                 _ when IsPlaced(hover) => "Click to remove the support",
                 _ => hover.X != 0 && hover.Y != 0 ? "Click to fix" : "Click to fix in " + (hover.X != 0 ? x : y)
             };
@@ -167,7 +174,7 @@ namespace FEMaster.Form.Drawing
         private void DrawCondition(Graphics g, (double X, double Y)[][] outlines, Condition c, bool highlight)
         {
             var outline = outlines[c.Contour];
-            var color = c.Kind == ConditionKind.Support ? Theme.Support : Theme.Load;
+            var color = IsLoad(c) ? Theme.Load : Theme.Support;
             var stations = c.IsPoint
                 ? new List<(PointF P, PointF Out)> { (ToScreen(outline[c.First]), OutwardAt(outlines, outline[c.First], c)) }
                 : Stations(outlines, c);
@@ -194,6 +201,11 @@ namespace FEMaster.Form.Drawing
                 case ConditionKind.Support:
                     foreach (var (p, o) in stations)
                         Glyphs.Support(g, p, c.X != 0 ? new PointF(Sign(o.X, -1), 0) : new PointF(0, Sign(o.Y, 1)), true, color);
+                    break;
+
+                case ConditionKind.Infinite:
+                    foreach (var (p, o) in stations) Glyphs.Arrow(g, Glyphs.Along(p, o, 3), o, 16, color, 0.8f);
+                    Label("∞", 30);
                     break;
 
                 case ConditionKind.Force when !c.IsEmpty:

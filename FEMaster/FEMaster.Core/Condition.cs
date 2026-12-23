@@ -9,7 +9,10 @@ namespace FEMaster.Core
         Force,
 
         /// <summary>X is the pressure, positive when it pushes on the material.</summary>
-        Pressure
+        Pressure,
+
+        /// <summary>The ground goes on to infinity beyond the edge; X is 1.</summary>
+        Infinite
     }
 
     /// <summary>
@@ -23,6 +26,9 @@ namespace FEMaster.Core
         public bool IsEmpty => X == 0 && Y == 0;
 
         public bool Replaces(Condition other)
-            => (Kind, Contour, First, Count) == (other.Kind, other.Contour, other.First, other.Count);
+            => (Holds(Kind), Contour, First, Count) == (Holds(other.Kind), other.Contour, other.First, other.Count);
+
+        // An edge is either supported or infinite, not both.
+        private static ConditionKind Holds(ConditionKind kind) => kind == ConditionKind.Infinite ? ConditionKind.Support : kind;
     }
 }
