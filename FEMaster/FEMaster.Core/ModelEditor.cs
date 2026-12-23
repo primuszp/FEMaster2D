@@ -51,6 +51,9 @@ namespace FEMaster.Core
             undo.Add(Model);
             if (undo.Count > MaxUndo) undo.RemoveAt(0);
             redo.Clear();
+            // the results of many time steps take too much memory to keep a hundred of them
+            if (!keepResults)
+                foreach (var m in undo.Where(m => m.TimeSteps.Length > 1)) m.ClearResults();
             Model = next;
             Changed?.Invoke();
         }

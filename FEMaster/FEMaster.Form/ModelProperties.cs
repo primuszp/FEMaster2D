@@ -23,13 +23,28 @@ namespace FEMaster.Form
         [Category("Material"), DisplayName("Poisson's ratio")]
         public double PoissonRatio { get => Model.PoissonRatio; set => Edit(m => m.PoissonRatio = value); }
 
+        private const string RelaxationHelp = "Viscoelastic material: each term is a share of the instantaneous Young's modulus that fades away with time as exp(-t / relaxation time). Empty = elastic.";
+
+        [Category("Material"), Description(RelaxationHelp)]
+        public RelaxationRow[] Relaxation
+        {
+            get => RelaxationRow.From(Model.Relaxation);
+            set => Edit(m => m.Relaxation = RelaxationRow.ToTerms(value));
+        }
+
+        [Category("Time"), DisplayName("Analysis time"), Description("How long viscoelastic materials are followed, in the unit of the relaxation times; 0 = only the instant of loading.")]
+        public double AnalysisTime { get => Model.AnalysisTime; set => Edit(m => m.AnalysisTime = value); }
+
+        [Category("Time"), DisplayName("Load duration"), Description("The loads act from time 0 for this long and are then taken off; 0 = they stay on.")]
+        public double LoadDuration { get => Model.LoadDuration; set => Edit(m => m.LoadDuration = value); }
+
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
         public LayerRow[] Layers
         {
-            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize }).ToArray();
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Relaxation = RelaxationRow.From(l.Relaxation) }).ToArray();
             set => editor.Apply(m =>
             {
-                m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize)).ToArray();
+                m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize) { Relaxation = RelaxationRow.ToTerms(r.Relaxation) }).ToArray();
                 m.ValidateMaterial();
                 if (m.IsMeshGenerated) MeshGenerator.Generate(m);
             });
@@ -117,7 +132,27 @@ namespace FEMaster.Form
         [DisplayName("Element size"), Description("Largest element size in the layer; 0 = as in the project.")]
         public double MeshSize { get; set; }
 
+        [Description("Viscoelastic material: shares of Young's modulus that fade away with time. Empty = elastic.")]
+        public RelaxationRow[] Relaxation { get; set; } = Array.Empty<RelaxationRow>();
+
         public override string ToString() => $"from y = {Top}: E = {YoungModulus}";
+    }
+
+    /// <summary>One relaxation term in the list editor of the property panel.</summary>
+    [TypeConverter(typeof(ExpandableObjectConverter))]
+    public sealed class RelaxationRow
+    {
+        [Description("Share of the instantaneous Young's modulus, between 0 and 1; all shares together must stay below 1.")]
+        public double Share { get; set; } = 0.1;
+
+        [DisplayName("Relaxation time"), Description("After this time 37% of the share is left.")]
+        public double Time { get; set; } = 1;
+
+        public override string ToString() => $"{Share} of E, time {Time}";
+
+        internal static RelaxationRow[] From(PronyTerm[] terms) => terms.Select(t => new RelaxationRow { Share = t.Share, Time = t.Time }).ToArray();
+
+        internal static PronyTerm[] ToTerms(RelaxationRow[] rows) => rows.Select(r => new PronyTerm(r.Share, r.Time)).ToArray();
     }
 
     /// <summary>What the property panel shows for the selected nodes; empty = the nodes differ.</summary>
