@@ -359,6 +359,173 @@ namespace FEMaster.Tests
             Assert.InRange(strain / 183.9e-6, 0.97, 1.03);
         }
 
+        // Expected values: layered elastic theory away from the axis, for two wheels with 360 between their centers.
+        [Theory]
+        [InlineData(false, 0.03)]
+        [InlineData(true, 0.01)]
+        public void TwoWheelsAgreeWithLayeredElasticTheory(bool quadratic, double tolerance)
+        {
+            var m = Sample("pavement");
+            m.WheelSpacing = 360;
+            m.QuadraticElements = quadratic;
+            m.Analyse();
+            var ex = m.GetCornerValues(ResultType.EpsilonX, out _, out _);
+            var across = m.GetCornerValues(ResultType.EpsilonZ, out _, out _);
+            var ez = m.GetCornerValues(ResultType.EpsilonY, out _, out _);
+            var shear = m.GetCornerValues(ResultType.TauXY, out _, out _);
+            var w = m.GetCornerValues(ResultType.Uy, out _, out _);
+
+            // Value at a point on a layer border, seen from the layer whose elements lie above (+1) or below (-1) it.
+            double At(double[] values, double x, double y, int side)
+            {
+                double value = 0, weight = 0;
+                for (int i = 0; i < m.ElementsNo; i++)
+                {
+                    var e = m.Elements[i];
+                    var n = new[] { m.Nodes[e.Node1 - 1], m.Nodes[e.Node2 - 1], m.Nodes[e.Node3 - 1] };
+                    if ((n.Average(p => p.Y) - y) * side < 0) continue;
+                    var on = Enumerable.Range(0, 3).Where(k => Math.Abs(n[k].Y - y) < 1e-9).ToArray();
+                    if (on.Length != 2) continue;
+                    double a = n[on[0]].X, b = n[on[1]].X, t = (x - a) / (b - a);
+                    if (t < -1e-9 || t > 1 + 1e-9) continue;
+                    value += values[i * 3 + on[0]] * (1 - t) + values[i * 3 + on[1]] * t;
+                    weight++;
+                }
+                return value / weight;
+            }
+            void Check(string what, double expected, double actual)
+                => Assert.True(Math.Abs(actual / expected - 1) < tolerance, $"{what}: {actual} instead of {expected}");
+
+            foreach (double x in new[] { 0.0, 360 }) Check("deflection under a wheel", -1.04881, At(w, x, 0, -1));
+            Check("deflection between", -1.07034, At(w, 180, 0, -1));
+            if (!quadratic) return; // averages of constant strain are too coarse at a layer border
+            Check("asphalt across, between", 266.79e-6, At(across, 180, -150, 1));
+            Check("asphalt across, wheel", 251.10e-6, At(across, 0, -150, 1));
+            Check("asphalt along, wheel", 162.87e-6, At(ex, 360, -150, 1));
+                        Check("subgrade, between", -874.8e-6, At(ez, 180, -450, -1));
+            Check("subgrade, wheel", -810.1e-6, At(ez, 0, -450, -1));
+        }
+
+        [Fact]
+        public void TwoWheelsNeedLevelGroundOnBothSides()
+        {
+            var m = Sample("pavement");
+            m.WheelSpacing = 7000;
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+            Assert.False(m.HasResults);
+            m.WheelSpacing = 0;
+            m.Analyse();
+        }
+
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress)]
+        [InlineData(ProblemTypes.PlaneStrain)]
+        public void QuadraticElementsBendExactly(ProblemTypes type)
+        {
+            // Pure bending: sigma x = -y on a beam from y = -1 to 1. The end load is linear, so it goes on the nodes by hand.
+            const double e = 1000, nu = 0.3;
+            var m = Meshed(0.9, Rect(0, -1, 6, 1));
+            m.ProblemType = type;
+            m.YoungModulus = e; m.PoissonRatio = nu;
+            m.QuadraticElements = true;
+            m.SetSupport(NodesWhere(m, n => n.X == 0), true, null);
+            m.SetSupport(NodesWhere(m, n => n.X == 0 && n.Y == -1), true, true);
+            var loads = new Dictionary<int, (double Fx, double Fy)>();
+            foreach (var (a, b, _) in m.BoundaryEdges().Where(s => m.Nodes[s.A].X == 6 && m.Nodes[s.B].X == 6))
+            {
+                // linear traction: the ends take all of the moment, the middle node keeps none of its own here
+                double ya = m.Nodes[a].Y, yb = m.Nodes[b].Y, l = Math.Abs(ya - yb);
+                foreach (var (n, f) in new[] { (a, -l * (2 * ya + yb) / 6), (b, -l * (ya + 2 * yb) / 6) })
+                {
+                    loads.TryGetValue(n, out var old);
+                    loads[n] = (old.Fx + f, 0);
+                }
+            }
+            m.SetLoads(loads);
+            m.Analyse();
+            var sx = m.GetCornerValues(ResultType.SigmaX, out _, out _);
+            for (int i = 0; i < m.ElementsNo; i++)
+            {
+                var t = m.Elements[i];
+                int k = 0;
+                foreach (int n in new[] { t.Node1 - 1, t.Node2 - 1, t.Node3 - 1 })
+                {
+                    if (m.Nodes[n].X < 3) Assert.Equal(-m.Nodes[n].Y, sx[i * 3 + k], 2); // away from the loaded end
+                    k++;
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress)]
+        [InlineData(ProblemTypes.PlaneStrain)]
+        [InlineData(ProblemTypes.Axisymmetric)]
+        public void QuadraticElementsCarryUniformStressExactly(ProblemTypes type)
+        {
+            var m = Meshed(0.9, Rect(0, 0, 5, 4));
+            m.ProblemType = type;
+            m.Thickness = 2;
+            m.QuadraticElements = true;
+            m.Conditions = new[] { On(0, ConditionKind.Support, 0, 1), On(3, ConditionKind.Support, 1), On(2, ConditionKind.Pressure, -7) };
+            m.Analyse();
+            for (int i = 0; i < m.ElementsNo; i++)
+            {
+                Assert.Equal(7, m.GetElementValue(ResultType.SigmaY, i), 8);
+                Assert.Equal(0, m.GetElementValue(ResultType.SigmaX, i), 8);
+            }
+            double area = type == ProblemTypes.Axisymmetric ? Math.PI * 25 : 10;
+            Assert.Equal(-7 * area, m.Reactions.Where((_, i) => i % 2 == 1).Sum(), 6);
+        }
+
+        [Fact]
+        public void QuadraticElementsAreFarMoreAccurateInATube()
+        {
+            // Lame: inner pressure p, sigma hoop at the inner face = p (b^2 + a^2) / (b^2 - a^2)
+            double Error(bool quadratic)
+            {
+                var m = Ring(0.5, 2, 4, 2, On(0, ConditionKind.Support, 0, 1), On(2, ConditionKind.Support, 0, 1), On(3, ConditionKind.Pressure, 10));
+                m.QuadraticElements = quadratic;
+                m.Analyse();
+                var hoop = m.GetCornerValues(ResultType.SigmaZ, out _, out _);
+                double worst = 0;
+                for (int i = 0; i < hoop.Length; i++)
+                {
+                    var e = m.Elements[i / 3];
+                    if (m.Nodes[(i % 3 == 0 ? e.Node1 : i % 3 == 1 ? e.Node2 : e.Node3) - 1].X == 2) worst = Math.Max(worst, Math.Abs(hoop[i] / (10 * 20 / 12.0) - 1));
+                }
+                return worst;
+            }
+            double linear = Error(false), better = Error(true);
+            Assert.True(better < 0.02 && better < linear / 5, $"{linear} -> {better}");
+        }
+
+        [Fact]
+        public void QuadraticInfiniteEdgesAgreeWithBoussinesq()
+        {
+            const double q = 0.7, a = 1, e = 100, nu = 0.35;
+            var m = Meshed(0.4, new[] { (0.0, -12.0), (12, -12), (12, 0), (a, 0), (0, 0) });
+            m.ProblemType = ProblemTypes.Axisymmetric;
+            m.QuadraticElements = true;
+            m.YoungModulus = e; m.PoissonRatio = nu;
+            m.Conditions = new[] { On(0, ConditionKind.Infinite, 1), On(1, ConditionKind.Infinite, 1), On(3, ConditionKind.Pressure, q) };
+            m.Analyse();
+            double deflection = -NodesWhere(m, n => n.X == 0 && n.Y == 0).Average(i => m.GetDeformationY(i));
+            Assert.InRange(deflection / (2 * (1 - nu * nu) * q * a / e), 0.99, 1.01);
+        }
+
+        [Fact]
+        public void ElementTypeAndWheelsAreSaved()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10));
+            m.QuadraticElements = true;
+            m.WheelSpacing = 3.5;
+            var text = new StringWriter();
+            m.Write(text);
+            var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.True(back.QuadraticElements);
+            Assert.Equal(3.5, back.WheelSpacing);
+        }
+
         [Fact]
         public void ClockwiseElementsAreSolvedToo()
         {
