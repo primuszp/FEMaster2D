@@ -17,6 +17,9 @@
     <None Update="Samples\notchedspecimen.fem">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="Samples\pavement.fem">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Update="Samples\plhole.fem">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

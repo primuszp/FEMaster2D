@@ -2,13 +2,14 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A modern finite element analysis (FEA) and visualization tool for 2D constant-strain triangle elements. Built in C# with .NET and WinForms, FEMaster 2D provides an intuitive interface for analyzing structural mechanics problems in 2D space.
+A 2D finite element editor, solver and visualization tool based on constant-strain triangle elements. Built in C# with .NET and WinForms, FEMaster 2D provides an intuitive interface for analyzing structural mechanics problems in 2D space.
 
 ## Overview
 
 FEMaster 2D is a modernized implementation of the classical finite element method for 2D static analysis. It features:
 
-- **Direct Condensation Solver**: Efficient solver for linear systems using direct condensation method
+- **Drawing and Meshing**: Outlines with holes, automatic Delaunay mesh generation
+- **Direct Solver**: Sparse Cholesky factorization with nested dissection ordering
 - **Triangle Element Analysis**: Constant-strain triangle (CST) element formulation
 - **Interactive Visualization**: Real-time mesh visualization with deformed shape overlays
 - **Post-Processing**: Stress and strain contour plotting with customizable legends
@@ -17,23 +18,39 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
 ## Features
 
 - **Model Definition**
-  - Load FEM models with node coordinates, triangular elements, boundary conditions, and applied loads
+  - Draw polygons, rectangles and circles on a snap grid; a shape inside another one is a hole
+  - Put supports, forces and pressure on an edge or corner with one click; they stay on the outline when the mesh changes
+  - Generate the mesh from the outlines; it follows when an outline point is moved
+  - Horizontal layers with their own material and element size; the mesh follows their borders
+  - Move or delete nodes, edit supports, loads and material, with undo and redo
+  - Load and save FEM models with node coordinates, triangular elements, boundary conditions, and applied loads
   - Visual inspection of node numbering, element connectivity, supports, and load distribution
 
 - **Numerical Analysis**
-  - Direct condensation solver for static linear analysis
+  - Direct solver for static linear analysis, plane stress, plane strain or axisymmetric (solids of revolution)
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 
 - **Visualization & Post-Processing**
   - Undeformed and deformed mesh visualization with scaling control
-  - Contour plots for stress and strain distribution
+  - Contour plots for stress, von Mises stress, strain and displacement
   - Element and node selection with interactive highlighting
   - High-quality viewport export as image files (PNG, BMP, etc.)
 
 ## Example Result
 
 ![Model result](assets/model-result.png)
+
+A thick tube under internal pressure, solved as an axisymmetric problem:
+
+![Axisymmetric tube](assets/axisymmetric-tube.png)
+
+A three-layer road pavement under a wheel load (`Samples/pavement.fem`), radial strain:
+
+![Pavement](assets/pavement.png)
+
+Units are mm and MPa. Asphalt 150 mm (E = 5000, ν = 0.35), granular base 300 mm (E = 300, ν = 0.35), subgrade (E = 50, ν = 0.4)
+down to a rigid base at 3 m; 0.7 MPa on a circle of 150 mm radius; layers fully bonded.
 
 ## Architecture
 
@@ -47,7 +64,7 @@ The project is organized into two main components:
 ## Building & Running
 
 ### Prerequisites
-- .NET SDK 6.0 or higher
+- .NET SDK 8.0 or higher
 - Visual Studio 2022 (recommended) or any .NET-compatible IDE
 
 ### Build Instructions
@@ -63,6 +80,35 @@ dotnet build FEMaster/FEMaster.sln
 # Or open in Visual Studio 2022
 start FEMaster/FEMaster.sln
 ```
+
+### Tests
+
+```bash
+dotnet test FEMaster/FEMaster.sln
+```
+
+## Quick Start
+
+1. **New** (Ctrl+N): choose the problem type and the material.
+2. **Polygon**, **Rectangle** or **Circle**: draw the shape, then its holes.
+3. **Fixed**, **Fix x**, **Fix y**, **Force** or **Pressure**: point at an edge or corner and click. A second click with the same support tool removes it. The list on the right shows all of them; double-click edits a load, Del removes.
+4. **Mesh** (Ctrl+G): generate the triangles. The element size is in the panel on the right.
+5. **Run** (F5), then pick a result in the toolbar.
+
+For single nodes: select them first (click, drag a box, or double-click an edge), then press the support or force button.
+
+**Axisymmetric problems:** x is the radius (r) and y the axis of revolution (z). Draw half of the section at x >= 0.
+Forces are totals for the full ring. Points on the axis cannot move radially; this needs no support.
+
+**Layers:** open *Layers* in the panel on the right. Each layer runs from its *Top* (y) down to the next one; the project material fills what is above.
+
+The right mouse button pans, the wheel zooms, Esc returns to selection and Del deletes it.
+
+## File Format
+
+`.fem` files are comma separated text; `%` starts a comment. The optional 8th header value is the problem type: 0 plane stress, 1 plane strain, 2 axisymmetric.
+Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`. Other readers
+of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 
 ## Technical Background
 
@@ -90,7 +136,8 @@ Original research and theoretical foundation:
 FEMaster2D/
 ├── FEMaster/
 │   ├── FEMaster.Core/       # FEM solver and element mathematics
-│   └── FEMaster.Form/       # WinForms UI and graphics layer
+│   ├── FEMaster.Form/       # WinForms UI and graphics layer
+│   └── FEMaster.Tests/      # Solver, mesher and editor tests
 ├── assets/                   # Screenshots and visual assets
 └── docs/                     # Original documentation and references
 ```

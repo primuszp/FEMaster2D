@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="FEMaster.Tests" />
     <ProjectReference Include="..\FEMaster.Core\FEMaster.Core.csproj" />
   </ItemGroup>
 

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FEMaster.Core;
@@ -10,21 +11,20 @@ namespace FEMaster.Form
 {
     public partial class MainForm : System.Windows.Forms.Form
     {
-        private Scene scene;
-        private Model model;
-        private MeshEntity meshEntity;
-        private Crosshair crosshair;
+        private readonly Scene scene;
+        private readonly MeshEntity meshEntity;
+        private readonly ModelEditor editor = new ModelEditor();
+
+        private Model model => editor.Model;
 
         public MainForm()
         {
             InitializeComponent();
 
-            // Set here, not in Designer, so VS reformatting cannot strip it.
-            menuStrip.Renderer = new FEMaster.Form.Drawing.FlatMenuRenderer();
-
             scene = new Scene(viewport);
-            crosshair = new Crosshair();
-            scene.Attach(crosshair);
+            scene.Attach(meshEntity = new MeshEntity(model));
+            InitializeEditor();
+            scene.Attach(new Crosshair());
         }
 
         #region File Menu
@@ -59,38 +59,18 @@ namespace FEMaster.Form
 
         private void OnOpenClick(object sender, EventArgs e)
         {
+            if (!ConfirmDiscard()) return;
+
             using (var dialog = new OpenFileDialog())
             {
                 dialog.Title = "Open FEM file";
-                dialog.Filter = "FEM Files (*.fem)|*.fem|All Files|*.*";
+                dialog.Filter = FileFilter;
 
-                if (dialog.ShowDialog() != DialogResult.OK) return;
-
-                model = Model.Load(File.OpenRead(dialog.FileName), ex =>
-                    MessageBox.Show(ex.Message, "Load Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
-
-                if (model == null || model.ElementsNo == 0)
-                {
-                    MessageBox.Show("Failed to load model or model is empty.", "Error",
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                analyseMenuItem.Enabled = true;
-                refineMeshMenuItem.Enabled = true;
-                showReportMenuItem.Enabled = false;
-
-                RebuildScene();
-                FitToView();
+                if (dialog.ShowDialog() == DialogResult.OK) OpenFile(dialog.FileName);
             }
         }
 
-        private void OnExitClick(object sender, EventArgs e)
-        {
-            if (MessageBox.Show("Are you sure you want to exit?", "FEMaster 2D",
-                    MessageBoxButtons.OKCancel) == DialogResult.OK)
-                Application.Exit();
-        }
+        private void OnExitClick(object sender, EventArgs e) => Close();
 
         #endregion
 
@@ -98,33 +78,33 @@ namespace FEMaster.Form
 
         private async void OnAnalyseClick(object sender, EventArgs e)
         {
-            if (model == null) return;
+            var m = model;
+            string message = "Analysis failed";
 
             SetAnalysisRunning(true);
             try
             {
-                var m = model;
                 await Task.Run(() => m.Analyse());
-                meshEntity?.AutoScaleDeformationZoom();
-                showReportMenuItem.Enabled = true;
-                scene.Invalidate();
-                statusLabel.Text = $"Analysis complete - {model.ElementsNo} elements, {model.NodesNo} nodes";
+                message = $"Analysis complete - {m.ElementsNo} elements, {m.NodesNo} nodes";
+                if (m == model) meshEntity.AutoScaleDeformationZoom();
             }
             catch (Exception ex)
             {
-                statusLabel.Text = "Analysis failed";
                 MessageBox.Show(ex.Message, "Analysis Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
                 SetAnalysisRunning(false);
+                UpdateUi();
+                scene.Invalidate();
+                statusLabel.Text = message;
             }
         }
 
         private void SetAnalysisRunning(bool running)
         {
+            isAnalysing                        = running;
             analyseMenuItem.Enabled            = !running;
-            refineMeshMenuItem.Enabled         = !running;
             progressBar.Visible                = running;
             progressBar.MarqueeAnimationSpeed  = running ? 30 : 0;
             statusLabel.Text                   = running ? "Analysing..." : "Ready";
@@ -132,45 +112,24 @@ namespace FEMaster.Form
             statusStrip.Refresh();
         }
 
-        private void OnAnalyseMenuOpening(object sender, EventArgs e)
-        {
-            var isDirect = model == null || model.BcMethod == FEMaster.Core.BoundaryConditionMethod.DirectCondensation;
-            bcDirectMenuItem.Checked  =  isDirect;
-            bcPenaltyMenuItem.Checked = !isDirect;
-        }
-
-        private void OnBcMethodClick(object sender, EventArgs e)
-        {
-            if (model == null) return;
-            model.BcMethod = sender == bcDirectMenuItem
-                ? FEMaster.Core.BoundaryConditionMethod.DirectCondensation
-                : FEMaster.Core.BoundaryConditionMethod.Penalty;
-        }
-
         private void OnRefineMeshClick(object sender, EventArgs e)
         {
-            if (model == null) return;
-            model = MeshRefiner.Refine(model);
-            showReportMenuItem.Enabled = false;
-            RebuildScene();
-            FitToView();
+            editTool.Try(() => editor.Apply(m =>
+            {
+                var refined = MeshRefiner.Refine(m);
+                m.Nodes = refined.Nodes;
+                m.Elements = refined.Elements;
+                m.Supports = refined.Supports;
+                m.MeshSize = refined.MeshSize;
+            }));
         }
 
         private void OnDefZoomClick(object sender, EventArgs e)
         {
-            if (meshEntity == null) return;
-
-            var current = meshEntity.DeformationZoom.ToString("G");
-            var input = ShowInputDialog("Set deformation zoom factor:", "Deformation Zoom", current);
-
-            if (string.IsNullOrEmpty(input)) return;
-
-            if (double.TryParse(input, System.Globalization.NumberStyles.Any,
-                System.Globalization.CultureInfo.InvariantCulture, out double val))
-            {
-                meshEntity.DeformationZoom = val;
-                scene.Invalidate();
-            }
+            var input = ValueDialog.Ask(this, "Deformation zoom", ("Zoom factor", meshEntity.DeformationZoom));
+            if (input == null) return;
+            meshEntity.DeformationZoom = input[0];
+            scene.Invalidate();
         }
 
         #endregion
@@ -179,26 +138,17 @@ namespace FEMaster.Form
 
         private void OnShowMenuOpening(object sender, EventArgs e)
         {
-            if (meshEntity == null) return;
-
             showModelMenuItem.Checked = meshEntity.ShowUndeformed;
             showDeformedMenuItem.Checked = meshEntity.ShowDeformed;
             showNodeNumbersMenuItem.Checked = meshEntity.ShowNodeNumbers;
             showEdgesMenuItem.Checked = meshEntity.ShowElementEdges;
 
-            resultNoneMenuItem.Checked      = meshEntity.ShowResult == ResultType.None;
-            resultSigmaXMenuItem.Checked    = meshEntity.ShowResult == ResultType.SigmaX;
-            resultSigmaYMenuItem.Checked    = meshEntity.ShowResult == ResultType.SigmaY;
-            resultTauXYMenuItem.Checked     = meshEntity.ShowResult == ResultType.TauXY;
-            resultEpsilonXMenuItem.Checked  = meshEntity.ShowResult == ResultType.EpsilonX;
-            resultEpsilonYMenuItem.Checked  = meshEntity.ShowResult == ResultType.EpsilonY;
-            resultGammaXYMenuItem.Checked   = meshEntity.ShowResult == ResultType.GammaXY;
+            foreach (var item in showMenu.DropDownItems.OfType<ToolStripMenuItem>())
+                if (item.Tag is ResultType type) item.Checked = meshEntity.ShowResult == type;
         }
 
         private void OnShowResultClick(object sender, EventArgs e)
         {
-            if (meshEntity == null) return;
-
             if (sender == showModelMenuItem)
                 meshEntity.ShowUndeformed = !meshEntity.ShowUndeformed;
             else if (sender == showDeformedMenuItem)
@@ -207,20 +157,11 @@ namespace FEMaster.Form
                 meshEntity.ShowNodeNumbers = !meshEntity.ShowNodeNumbers;
             else if (sender == showEdgesMenuItem)
                 meshEntity.ShowElementEdges = !meshEntity.ShowElementEdges;
-            else if (sender == resultNoneMenuItem)
-                meshEntity.ShowResult = ResultType.None;
-            else if (sender == resultSigmaXMenuItem)
-                meshEntity.ShowResult = ResultType.SigmaX;
-            else if (sender == resultSigmaYMenuItem)
-                meshEntity.ShowResult = ResultType.SigmaY;
-            else if (sender == resultTauXYMenuItem)
-                meshEntity.ShowResult = ResultType.TauXY;
-            else if (sender == resultEpsilonXMenuItem)
-                meshEntity.ShowResult = ResultType.EpsilonX;
-            else if (sender == resultEpsilonYMenuItem)
-                meshEntity.ShowResult = ResultType.EpsilonY;
-            else if (sender == resultGammaXYMenuItem)
-                meshEntity.ShowResult = ResultType.GammaXY;
+            else if (((ToolStripItem)sender).Tag is ResultType type)
+            {
+                meshEntity.ShowResult = type;
+                UpdateNames();
+            }
 
             scene.Invalidate();
         }
@@ -231,13 +172,14 @@ namespace FEMaster.Form
 
         private void OnShowReportClick(object sender, EventArgs e)
         {
-            if (model == null || !model.HasResults) return;
+            if (!model.HasResults) return;
 
             using (var form = new System.Windows.Forms.Form())
             {
                 form.Text = "Analysis Report";
                 form.Size = new System.Drawing.Size(700, 500);
                 form.StartPosition = FormStartPosition.CenterParent;
+                Theme.DarkTitleBar(form);
 
                 var textBox = new System.Windows.Forms.TextBox
                 {
@@ -245,7 +187,10 @@ namespace FEMaster.Form
                     Multiline = true,
                     ScrollBars = ScrollBars.Both,
                     ReadOnly = true,
-                    Font = new System.Drawing.Font("Courier New", 9),
+                    Font = new System.Drawing.Font("Consolas", 10),
+                    BackColor = Theme.Panel,
+                    ForeColor = Theme.Text,
+                    WordWrap = false,
                     Text = model.Report()
                 };
 
@@ -258,52 +203,19 @@ namespace FEMaster.Form
 
         #region Private Helpers
 
-        private void RebuildScene()
-        {
-            scene.Clear();
-            scene.Attach(crosshair);
-
-            meshEntity = new MeshEntity(model);
-            meshEntity.ElementSelected += OnElementSelected;
-            scene.Attach(meshEntity);
-            statusLabel.Text = "Ready";
-        }
-
-        private void OnElementSelected(object sender, FEMaster.Form.Drawing.ElementSelectedEventArgs e)
-        {
-            if (e.ElementIndex < 0)
-            {
-                statusLabel.Text = "Ready";
-                return;
-            }
-
-            var el = model.Elements[e.ElementIndex];
-            string info = $"Element {el.ElementNo}   Nodes: {el.Node1}, {el.Node2}, {el.Node3}";
-
-            if (model.HasResults)
-            {
-                info += $"   σx={el.Stresses[0]:G4}   σy={el.Stresses[1]:G4}" +
-                        $"   τxy={el.Stresses[2]:G4}" +
-                        $"   εx={el.Strains[0]:G4}   εy={el.Strains[1]:G4}   γxy={el.Strains[2]:G4}";
-            }
-
-            statusLabel.Text = info;
-        }
-
         private void FitToView()
         {
-            if (model == null || model.NodesNo == 0) return;
+            var points = model.Nodes.Select(n => (n.X, n.Y)).Concat(model.Contours.SelectMany(c => c)).ToList();
 
-            double xMin = double.MaxValue, xMax = double.MinValue;
-            double yMin = double.MaxValue, yMax = double.MinValue;
-
-            for (int i = 0; i < model.NodesNo; i++)
+            // an empty drawing starts with a 100 x 100 area
+            double xMin = 0, xMax = 100, yMin = 0, yMax = 100;
+            if (points.Count > 0)
             {
-                if (model.Nodes[i].X < xMin) xMin = model.Nodes[i].X;
-                if (model.Nodes[i].X > xMax) xMax = model.Nodes[i].X;
-                if (model.Nodes[i].Y < yMin) yMin = model.Nodes[i].Y;
-                if (model.Nodes[i].Y > yMax) yMax = model.Nodes[i].Y;
+                xMin = points.Min(p => p.X); xMax = points.Max(p => p.X);
+                yMin = points.Min(p => p.Y); yMax = points.Max(p => p.Y);
             }
+
+            if (model.ProblemType == ProblemTypes.Axisymmetric) xMin = Math.Min(xMin, 0); // keep the axis in view
 
             double w = xMax - xMin;
             double h = yMax - yMin;
@@ -330,30 +242,6 @@ namespace FEMaster.Form
             viewport.TranslateY = (vpH - yMid) * scale - vpH / 2.0;
 
             scene.Invalidate();
-        }
-
-        private static string ShowInputDialog(string prompt, string title, string defaultValue)
-        {
-            using (var form = new System.Windows.Forms.Form())
-            {
-                form.Text = title;
-                form.Size = new System.Drawing.Size(320, 120);
-                form.FormBorderStyle = FormBorderStyle.FixedDialog;
-                form.StartPosition = FormStartPosition.CenterParent;
-                form.MinimizeBox = false;
-                form.MaximizeBox = false;
-
-                var label = new Label { Left = 10, Top = 10, Width = 280, Text = prompt };
-                var textBox = new TextBox { Left = 10, Top = 30, Width = 280, Text = defaultValue };
-                var ok = new Button { Text = "OK", Left = 130, Width = 75, Top = 55, DialogResult = DialogResult.OK };
-                var cancel = new Button { Text = "Cancel", Left = 215, Width = 75, Top = 55, DialogResult = DialogResult.Cancel };
-
-                form.Controls.AddRange(new Control[] { label, textBox, ok, cancel });
-                form.AcceptButton = ok;
-                form.CancelButton = cancel;
-
-                return form.ShowDialog() == DialogResult.OK ? textBox.Text : string.Empty;
-            }
         }
 
         #endregion

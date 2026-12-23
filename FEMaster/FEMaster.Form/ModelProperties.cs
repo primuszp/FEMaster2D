@@ -1,0 +1,160 @@
+using System;
+using System.ComponentModel;
+using System.Linq;
+using FEMaster.Core;
+using FEMaster.Form.Drawing;
+
+namespace FEMaster.Form
+{
+    /// <summary>What the property panel shows when nothing is selected. Every change is one undoable edit.</summary>
+    internal sealed class ModelProperties
+    {
+        private readonly ModelEditor editor;
+
+        public ModelProperties(ModelEditor editor) { this.editor = editor; }
+
+        private Model Model => editor.Model;
+
+        private void Edit(Action<Model> edit) => editor.Apply(m => { edit(m); m.ValidateMaterial(); });
+
+        [Category("Material"), DisplayName("Young's modulus")]
+        public double YoungModulus { get => Model.YoungModulus; set => Edit(m => m.YoungModulus = value); }
+
+        [Category("Material"), DisplayName("Poisson's ratio")]
+        public double PoissonRatio { get => Model.PoissonRatio; set => Edit(m => m.PoissonRatio = value); }
+
+        [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
+        public LayerRow[] Layers
+        {
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize }).ToArray();
+            set => editor.Apply(m =>
+            {
+                m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize)).ToArray();
+                m.ValidateMaterial();
+                if (m.IsMeshGenerated) MeshGenerator.Generate(m);
+            });
+        }
+
+        [Category("Section"), Description("Not used by axisymmetric problems.")]
+        public double Thickness { get => Model.Thickness; set => Edit(m => m.Thickness = value); }
+
+        [Category("Section"), DisplayName("Problem type"), Description("Axisymmetric: X is the radius, Y the axis of revolution; forces are totals for the full ring.")]
+        public ProblemTypes ProblemType { get => Model.ProblemType; set => Edit(m => m.ProblemType = value); }
+
+        [Category("Mesh"), DisplayName("Element size"), Description("Largest element size; 0 = automatic.")]
+        public double MeshSize
+        {
+            get => Model.MeshSize;
+            set => editor.Apply(m =>
+            {
+                m.MeshSize = value;
+                m.ValidateMaterial();
+                if (m.IsMeshGenerated) MeshGenerator.Generate(m);
+            });
+        }
+
+        [Category("Mesh")] public int Nodes => Model.NodesNo;
+        [Category("Mesh")] public int Elements => Model.ElementsNo;
+        [Category("Mesh"), DisplayName("Supported nodes"), Description("Supports given on single nodes, not on outlines.")] public int Supports => Model.SupportsNo;
+        [Category("Mesh"), DisplayName("Loaded nodes"), Description("Loads given on single nodes, not on outlines.")] public int Loads => Model.LoadsNo;
+    }
+
+    /// <summary>One layer in the list editor of the property panel, which needs settable properties.</summary>
+    [TypeConverter(typeof(ExpandableObjectConverter))]
+    public sealed class LayerRow
+    {
+        [Description("Y coordinate where the layer begins.")]
+        public double Top { get; set; }
+
+        [DisplayName("Young's modulus")]
+        public double YoungModulus { get; set; } = 210000;
+
+        [DisplayName("Poisson's ratio")]
+        public double PoissonRatio { get; set; } = 0.3;
+
+        [DisplayName("Element size"), Description("Largest element size in the layer; 0 = as in the project.")]
+        public double MeshSize { get; set; }
+
+        public override string ToString() => $"from y = {Top}: E = {YoungModulus}";
+    }
+
+    /// <summary>What the property panel shows for the selected nodes; empty = the nodes differ.</summary>
+    internal sealed class NodeProperties
+    {
+        private readonly ModelEditor editor;
+        private readonly EditTool tool;
+
+        public NodeProperties(ModelEditor editor, EditTool tool)
+        {
+            this.editor = editor;
+            this.tool = tool;
+        }
+
+        private Model Model => editor.Model;
+
+        private T? Common<T>(Func<int, T> value) where T : struct
+        {
+            var values = tool.Selection.Select(value).Distinct().Take(2).ToList();
+            return values.Count == 1 ? values[0] : (T?)null;
+        }
+
+        [Category("Nodes"), DisplayName("Selected")]
+        public string Selected => tool.Selection.Count == 1
+            ? "Node " + Model.Nodes[tool.Selection.First()].NodeNo : tool.Selection.Count + " nodes";
+
+        [Category("Nodes"), Description("Moves the selected nodes to this coordinate.")]
+        public double? X { get => Common(i => Model.Nodes[i].X); set => Move(value, null); }
+
+        [Category("Nodes"), Description("Moves the selected nodes to this coordinate.")]
+        public double? Y { get => Common(i => Model.Nodes[i].Y); set => Move(null, value); }
+
+        [Category("Support"), DisplayName("Fixed in X (r)")]
+        public bool? FixX
+        {
+            get => Common(i => IsFixed(i, s => s.RestraintX));
+            set { if (value is { } v) editor.Apply(m => m.SetSupport(tool.Selection, v, null)); }
+        }
+
+        [Category("Support"), DisplayName("Fixed in Y (z)")]
+        public bool? FixY
+        {
+            get => Common(i => IsFixed(i, s => s.RestraintY));
+            set { if (value is { } v) editor.Apply(m => m.SetSupport(tool.Selection, null, v)); }
+        }
+
+        [Category("Load (per node)"), DisplayName("Fx (Fr)")]
+        public double? Fx
+        {
+            get => Common(i => Model.PointLoads.Where(l => l.NodeNo == i + 1).Sum(l => l.Fx));
+            set { if (value is { } v) editor.Apply(m => m.SetLoad(tool.Selection, Finite(v), null)); }
+        }
+
+        [Category("Load (per node)"), DisplayName("Fy (Fz)")]
+        public double? Fy
+        {
+            get => Common(i => Model.PointLoads.Where(l => l.NodeNo == i + 1).Sum(l => l.Fy));
+            set { if (value is { } v) editor.Apply(m => m.SetLoad(tool.Selection, null, Finite(v))); }
+        }
+
+        private bool IsFixed(int node, Func<Support, int> restraint)
+            => Model.Supports.Any(s => s.NodeNo == node + 1 && restraint(s) == 1);
+
+        private static double Finite(double value)
+            => double.IsFinite(value) ? value : throw new ArgumentException("The value must be a finite number.");
+
+        private void Move(double? x, double? y)
+        {
+            if (tool.Selection.Count != 1)
+                throw new InvalidOperationException("Select a single node to set its coordinates.");
+            if (x == null && y == null) return;
+
+            int i = tool.Selection.First();
+            var node = Model.Nodes[i];
+            double toX = Finite(x ?? node.X), toY = Finite(y ?? node.Y);
+
+            // A corner of the outline takes the generated mesh with it.
+            if (tool.ContourPointAt(node.X, node.Y) is { } p) tool.MoveContourPoint(p.Contour, p.Index, (toX, toY));
+            else editor.Apply(m => m.MoveNodes(tool.Selection, toX - node.X, toY - node.Y));
+        }
+    }
+}

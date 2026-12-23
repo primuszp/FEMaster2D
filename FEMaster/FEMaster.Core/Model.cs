@@ -1,328 +1,459 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using FEMaster.Core.Extensions;
 
 namespace FEMaster.Core
 {
-    public class Model
+    /// <summary>
+    /// A 2D problem and its results. Arrays may be shared between snapshots:
+    /// replace them when editing, never write into them.
+    /// </summary>
+    public partial class Model
     {
         #region Properties
 
-        public int NodesNo { get; internal set; }
+        public int NodesNo => Nodes.Length;
 
-        public int LoadsNo { get; internal set; }
+        public int LoadsNo => PointLoads.Length;
 
-        public int ElementsNo { get; internal set; }
+        public int ElementsNo => Elements.Length;
 
-        public int SupportsNo { get; internal set; }
+        public int SupportsNo => Supports.Length;
 
-        public double Thickness { get; set; }
+        public double Thickness { get; set; } = 1;
 
-        public double YoungModulus { get; set; }
+        public double YoungModulus { get; set; } = 210000;
 
-        public double PoissonRatio { get; set; }
+        public double PoissonRatio { get; set; } = 0.3;
 
-        public Node[] Nodes { get; set; }
+        public ProblemTypes ProblemType { get; set; }
 
-        public TriangleElement[] Elements { get; set; }
+        private Layer[] layers = Array.Empty<Layer>();
 
-        public PointLoad[] PointLoads { get; set; }
+        /// <summary>Layers below the project material, kept in order from the top down.</summary>
+        public Layer[] Layers
+        {
+            get => layers;
+            set => layers = value.OrderByDescending(l => l.Top).ToArray();
+        }
 
-        public Support[] Supports { get; set; }
+        public Node[] Nodes { get; set; } = Array.Empty<Node>();
+
+        public TriangleElement[] Elements { get; set; } = Array.Empty<TriangleElement>();
+
+        public PointLoad[] PointLoads { get; set; } = Array.Empty<PointLoad>();
+
+        public Support[] Supports { get; set; } = Array.Empty<Support>();
+
+        /// <summary>Closed outlines; an outline inside another one is a hole.</summary>
+        public (double X, double Y)[][] Contours { get; set; } = Array.Empty<(double, double)[]>();
+
+        /// <summary>Largest element size for mesh generation, 0 = automatic.</summary>
+        public double MeshSize { get; set; }
+
+        /// <summary>True if the mesh was generated from <see cref="Contours"/>, so it may be regenerated.</summary>
+        public bool IsMeshGenerated { get; set; }
 
         #endregion
 
-        public Range SigmaXRange { get; private set; }
-        public Range SigmaYRange { get; private set; }
-        public Range EpsilonXRange { get; private set; }
-        public Range EpsilonYRange { get; private set; }
-        public Range TauXYRange { get; private set; }
-        public Range GammaXYRange { get; private set; }
+        #region Results
 
-        public double[] Deformations;
+        /// <summary>Ux, Uy per node.</summary>
+        public double[] Deformations { get; private set; }
 
-        public bool HasResults => Deformations != null && Deformations.Length > 0;
+        /// <summary>Support forces Rx, Ry per node.</summary>
+        public double[] Reactions { get; private set; }
 
-        public BoundaryConditionMethod BcMethod { get; set; } = BoundaryConditionMethod.DirectCondensation;
+        /// <summary>Epsilon x, epsilon y, gamma xy, epsilon z (hoop) per element.</summary>
+        public double[] Strains { get; private set; }
+
+        /// <summary>Sigma x, sigma y, tau xy, sigma z (hoop) per element.</summary>
+        public double[] Stresses { get; private set; }
+
+        public bool HasResults => Deformations != null;
 
         public double GetDeformationX(int nodeIndex) => HasResults ? Deformations[nodeIndex * 2] : 0;
         public double GetDeformationY(int nodeIndex) => HasResults ? Deformations[nodeIndex * 2 + 1] : 0;
 
-        public void Analyse()
+        public double GetElementValue(ResultType type, int element)
         {
-            int nDof = NodesNo * 2;
-
-            double[] r = new double[nDof];
-            for (int i = 0; i < LoadsNo; i++)
+            int k = element * 4;
+            switch (type)
             {
-                r[getDOFx(PointLoads[i].NodeNo - 1)] += PointLoads[i].Fx;
-                r[getDOFy(PointLoads[i].NodeNo - 1)] += PointLoads[i].Fy;
+                case ResultType.SigmaX: return Stresses[k];
+                case ResultType.SigmaY: return Stresses[k + 1];
+                case ResultType.TauXY: return Stresses[k + 2];
+                case ResultType.EpsilonX: return Strains[k];
+                case ResultType.EpsilonY: return Strains[k + 1];
+                case ResultType.GammaXY: return Strains[k + 2];
+                case ResultType.SigmaZ: return Stresses[k + 3];
+                case ResultType.EpsilonZ: return Strains[k + 3];
+                case ResultType.VonMises:
+                    double sx = Stresses[k], sy = Stresses[k + 1], t = Stresses[k + 2], sz = Stresses[k + 3];
+                    return Math.Sqrt(0.5 * ((sx - sy) * (sx - sy) + (sy - sz) * (sy - sz) + (sz - sx) * (sz - sx)) + 3 * t * t);
+                default: throw new ArgumentOutOfRangeException(nameof(type));
+            }
+        }
+
+        /// <summary>
+        /// Values of a result at the three corners of every element, with the limits for its color scale.
+        /// Element results are averaged at the nodes, but only within a layer, because stresses jump between
+        /// materials. The limits are those of the elements, so peaks are not hidden.
+        /// </summary>
+        public double[] GetCornerValues(ResultType type, out double min, out double max)
+        {
+            var corners = new double[ElementsNo * 3];
+            min = double.MaxValue;
+            max = double.MinValue;
+
+            if (type >= ResultType.Ux)
+            {
+                for (int i = 0; i < corners.Length; i++)
+                {
+                    int n = Corner(i) - 1;
+                    double x = Deformations[n * 2], y = Deformations[n * 2 + 1];
+                    double v = type == ResultType.Ux ? x : type == ResultType.Uy ? y : Math.Sqrt(x * x + y * y);
+                    corners[i] = v;
+                    min = Math.Min(min, v);
+                    max = Math.Max(max, v);
+                }
+                return corners;
             }
 
-            // Direct condensation is the primary and numerically preferred path.
-            // The penalty path is retained only as a legacy fallback hook.
-            Deformations = SolveDirectCondensation(r);
-
-            // Now that we have deformations, lets calculate stresses and strains..
-            SigmaXRange = new Range(); SigmaYRange = new Range(); TauXYRange = new Range();
-            EpsilonXRange = new Range(); EpsilonYRange = new Range(); GammaXYRange = new Range();
-
-            // first is to calculate strains
-            // strain = [B] * d.
-            // since the element is a constant strain triangle, the strain value will be 
-            // constant for each element
-
+            int perNode = Layers.Length + 1; // one average per node and layer
+            var sums = new double[NodesNo * perNode];
+            var counts = new int[NodesNo * perNode];
+            var slots = new int[corners.Length];
             for (int i = 0; i < ElementsNo; i++)
             {
-                var cst = new CsTriangle(
-                    Nodes[Elements[i].Node1 - 1].X, Nodes[Elements[i].Node1 - 1].Y,
-                    Nodes[Elements[i].Node2 - 1].X, Nodes[Elements[i].Node2 - 1].Y,
-                    Nodes[Elements[i].Node3 - 1].X, Nodes[Elements[i].Node3 - 1].Y,
-                    Thickness, YoungModulus, PoissonRatio);
+                double v = GetElementValue(type, i);
+                min = Math.Min(min, v);
+                max = Math.Max(max, v);
+                int layer = LayerOf(Elements[i]);
+                for (int k = i * 3; k < i * 3 + 3; k++)
+                {
+                    int slot = slots[k] = (Corner(k) - 1) * perNode + layer;
+                    sums[slot] += v;
+                    counts[slot]++;
+                }
+            }
+            for (int i = 0; i < corners.Length; i++) corners[i] = sums[slots[i]] / counts[slots[i]];
+            return corners;
 
-                int[] dofs = GetElementDofs(i);
-                double[] disp = new double[6];
-                for (int j = 0; j < 6; j++)
-                    disp[j] = Deformations[dofs[j]];
-
-                double[,] B = cst.ComputeBMatrix();
-                Elements[i].Strains = MultiplyMatrixWithVector(ref B, ref disp);
-
-                double[,] D = cst.ComputeDMatrix();
-                Elements[i].Stresses = MultiplyMatrixWithVector(ref D, ref Elements[i].Strains);
-                SigmaXRange.AddValue(Elements[i].Stresses[0]);
-                SigmaYRange.AddValue(Elements[i].Stresses[1]);
-                TauXYRange.AddValue(Elements[i].Stresses[2]);
-
-                EpsilonXRange.AddValue(Elements[i].Strains[0]);
-                EpsilonYRange.AddValue(Elements[i].Strains[1]);
-                GammaXYRange.AddValue(Elements[i].Strains[2]);
+            int Corner(int i)
+            {
+                var e = Elements[i / 3];
+                return i % 3 == 0 ? e.Node1 : i % 3 == 1 ? e.Node2 : e.Node3;
             }
         }
 
-        private double[,] BuildElementStiffness(int i)
+        #endregion
+
+        #region Editing
+
+        /// <summary>Cheap copy for undo and editing; the arrays are shared.</summary>
+        public Model Snapshot() => (Model)MemberwiseClone();
+
+        public void ClearResults()
         {
-            return new CsTriangle(
-                Nodes[Elements[i].Node1 - 1].X, Nodes[Elements[i].Node1 - 1].Y,
-                Nodes[Elements[i].Node2 - 1].X, Nodes[Elements[i].Node2 - 1].Y,
-                Nodes[Elements[i].Node3 - 1].X, Nodes[Elements[i].Node3 - 1].Y,
-                Thickness, YoungModulus, PoissonRatio).ComputeStiffnessMatrix();
+            Deformations = Reactions = Strains = Stresses = null;
         }
 
-        private int[] GetElementDofs(int elemIdx)
+        /// <summary>Fixes or frees the nodes; null leaves that direction as it is.</summary>
+        public void SetSupport(ICollection<int> nodes, bool? fixX, bool? fixY)
         {
-            return new[]
+            var fix = new Dictionary<int, (int X, int Y)>();
+            foreach (var s in Supports)
             {
-                getDOFx(Elements[elemIdx].Node1 - 1), getDOFy(Elements[elemIdx].Node1 - 1),
-                getDOFx(Elements[elemIdx].Node2 - 1), getDOFy(Elements[elemIdx].Node2 - 1),
-                getDOFx(Elements[elemIdx].Node3 - 1), getDOFy(Elements[elemIdx].Node3 - 1)
-            };
-        }
-
-        // Penalty method: multiplies constrained diagonal entries by a large factor.
-        // Simple but increases condition number by ~10^10.
-        private double[] SolvePenalty(double[,] Kg, double[] r)
-        {
-            double pow   = MaxKgiiPower(ref Kg);
-            double large = Math.Pow(10, Math.Ceiling(pow) + 10);
-            if (double.IsNaN(large) || double.IsInfinity(large))
-                large = 1e20;
-
-            for (int i = 0; i < SupportsNo; i++)
-            {
-                if (Supports[i].RestraintX == 1)
-                    Kg[getDOFx(Supports[i].NodeNo - 1), 0] *= large;
-                if (Supports[i].RestraintY == 1)
-                    Kg[getDOFy(Supports[i].NodeNo - 1), 0] *= large;
+                fix.TryGetValue(s.NodeNo - 1, out var r);
+                fix[s.NodeNo - 1] = (r.X | s.RestraintX, r.Y | s.RestraintY);
             }
-
-            var gauss = new Gauss(Kg);
-            return gauss.Solve(r);
+            foreach (int n in nodes)
+            {
+                fix.TryGetValue(n, out var r);
+                fix[n] = (fixX.HasValue ? (fixX.Value ? 1 : 0) : r.X, fixY.HasValue ? (fixY.Value ? 1 : 0) : r.Y);
+            }
+            Supports = fix.Where(f => f.Value != (0, 0))
+                .Select((f, i) => new Support(i + 1, f.Key + 1, f.Value.X, f.Value.Y)).ToArray();
         }
 
-        // Direct condensation: removes constrained DOFs, assembles sparse K_ff, solves with PCG.
-        // Memory is O(nnz) ≈ O(6·nFree) for triangular meshes — safe after many refinements.
-        private double[] SolveDirectCondensation(double[] r)
+        /// <summary>Sets the force on every given node; null leaves that direction as it is.</summary>
+        public void SetLoad(ICollection<int> nodes, double? fx, double? fy)
         {
+            var present = PointLoads.ToLookup(l => l.NodeNo - 1);
+            SetLoads(nodes.ToDictionary(n => n, n => (fx ?? present[n].Sum(l => l.Fx), fy ?? present[n].Sum(l => l.Fy))));
+        }
+
+        /// <summary>Replaces the force on the given nodes.</summary>
+        public void SetLoads(Dictionary<int, (double Fx, double Fy)> loads)
+        {
+            PointLoads = PointLoads.Where(l => !loads.ContainsKey(l.NodeNo - 1))
+                .Select(l => (Node: l.NodeNo - 1, l.Fx, l.Fy))
+                .Concat(loads.Where(l => l.Value != (0, 0)).Select(l => (Node: l.Key, l.Value.Fx, l.Value.Fy)))
+                .Select((l, i) => new PointLoad(i + 1, l.Node + 1, l.Fx, l.Fy)).ToArray();
+        }
+
+        /// <summary>
+        /// Shares a total force between the nodes: evenly along the boundary edges they cover
+        /// (a uniform edge load), or equally if they cover none.
+        /// </summary>
+        public void DistributeLoad(ICollection<int> nodes, double fx, double fy)
+        {
+            var weights = nodes.ToDictionary(n => n, n => 0.0);
+            foreach (var (a, b, _) in BoundaryEdges())
+            {
+                if (!weights.ContainsKey(a) || !weights.ContainsKey(b)) continue;
+                var (shareA, shareB) = EdgeShares(a, b);
+                weights[a] += shareA;
+                weights[b] += shareB;
+            }
+            double total = weights.Values.Sum();
+            SetLoads(weights.ToDictionary(w => w.Key, w =>
+            {
+                double share = total > 0 ? w.Value / total : 1.0 / weights.Count;
+                return (fx * share, fy * share);
+            }));
+        }
+
+        public void MoveNodes(ICollection<int> moved, double dx, double dy)
+        {
+            var nodes = (Node[])Nodes.Clone();
+            foreach (int i in moved)
+                nodes[i] = new Node(nodes[i].NodeNo, nodes[i].X + dx, nodes[i].Y + dy);
+
+            foreach (var e in Elements)
+            {
+                double before = CsTriangle.SignedDoubleArea(Nodes[e.Node1 - 1], Nodes[e.Node2 - 1], Nodes[e.Node3 - 1]);
+                double after = CsTriangle.SignedDoubleArea(nodes[e.Node1 - 1], nodes[e.Node2 - 1], nodes[e.Node3 - 1]);
+                if (before * after <= 0 && before != 0)
+                    throw new InvalidOperationException($"The move would turn element {e.ElementNo} inside out.");
+            }
+            Nodes = nodes;
+        }
+
+        /// <summary>Deletes nodes together with their elements, supports and loads.</summary>
+        public void DeleteNodes(ICollection<int> deleted)
+        {
+            var map = new int[NodesNo];
+            var nodes = new List<Node>();
+            for (int i = 0; i < NodesNo; i++)
+            {
+                if (deleted.Contains(i)) continue;
+                nodes.Add(new Node(nodes.Count + 1, Nodes[i].X, Nodes[i].Y));
+                map[i] = nodes.Count;
+            }
+            int Map(int nodeNo) => map[nodeNo - 1];
+
+            Elements = Elements.Where(e => Map(e.Node1) > 0 && Map(e.Node2) > 0 && Map(e.Node3) > 0)
+                .Select((e, i) => new TriangleElement(i + 1, Map(e.Node1), Map(e.Node2), Map(e.Node3))).ToArray();
+            Supports = Supports.Where(s => Map(s.NodeNo) > 0)
+                .Select((s, i) => new Support(i + 1, Map(s.NodeNo), s.RestraintX, s.RestraintY)).ToArray();
+            PointLoads = PointLoads.Where(l => Map(l.NodeNo) > 0)
+                .Select((l, i) => new PointLoad(i + 1, Map(l.NodeNo), l.Fx, l.Fy)).ToArray();
+            Nodes = nodes.ToArray();
+        }
+
+        /// <summary>Edges that belong to one element only, with the third node of that element, as node indices.</summary>
+        public List<(int A, int B, int Apex)> BoundaryEdges()
+        {
+            var single = new Dictionary<(int, int), int>();
+            foreach (var e in Elements)
+            {
+                Toggle(e.Node1 - 1, e.Node2 - 1, e.Node3 - 1);
+                Toggle(e.Node2 - 1, e.Node3 - 1, e.Node1 - 1);
+                Toggle(e.Node3 - 1, e.Node1 - 1, e.Node2 - 1);
+            }
+            return single.Select(s => (s.Key.Item1, s.Key.Item2, s.Value)).ToList();
+
+            void Toggle(int a, int b, int apex)
+            {
+                var edge = a < b ? (a, b) : (b, a);
+                if (!single.Remove(edge)) single.Add(edge, apex);
+            }
+        }
+
+        private double Distance(int a, int b)
+        {
+            return Math.Sqrt(Math.Pow(Nodes[a].X - Nodes[b].X, 2) + Math.Pow(Nodes[a].Y - Nodes[b].Y, 2));
+        }
+
+        /// <summary>0 = project material, i = Layers[i - 1].</summary>
+        public int LayerAt(double y)
+        {
+            int i = 0;
+            while (i < layers.Length && layers[i].Top >= y) i++;
+            return i;
+        }
+
+        private int LayerOf(TriangleElement e)
+            => layers.Length == 0 ? 0 : LayerAt((Nodes[e.Node1 - 1].Y + Nodes[e.Node2 - 1].Y + Nodes[e.Node3 - 1].Y) / 3);
+
+        /// <summary>Throws if the material data has no physical meaning.</summary>
+        public void ValidateMaterial()
+        {
+            Validate(new Layer(0, YoungModulus, PoissonRatio, MeshSize));
+            foreach (var layer in Layers) Validate(layer);
+            if (Layers.Select(l => l.Top).Distinct().Count() < Layers.Length)
+                throw new InvalidOperationException("Two layers have the same top.");
+            if (!(Thickness > 0) || double.IsInfinity(Thickness))
+                throw new InvalidOperationException("The thickness must be positive.");
+        }
+
+        private void Validate(Layer l)
+        {
+            if (!double.IsFinite(l.Top)) throw new InvalidOperationException("The top of a layer must be a finite number.");
+            if (!(l.YoungModulus > 0) || double.IsInfinity(l.YoungModulus))
+                throw new InvalidOperationException("Young's modulus must be positive.");
+            if (!(l.PoissonRatio > -1 && l.PoissonRatio <= 0.5) || (ProblemType != ProblemTypes.PlaneStress && l.PoissonRatio == 0.5))
+                throw new InvalidOperationException("Poisson's ratio must be between -1 and 0.5 (below 0.5 unless plane stress).");
+            if (!(l.MeshSize >= 0) || double.IsInfinity(l.MeshSize))
+                throw new InvalidOperationException("The element size cannot be negative.");
+        }
+
+        #endregion
+
+        #region Analysis
+
+        public void Analyse()
+        {
+            if (ElementsNo == 0) throw new InvalidOperationException("The model has no elements.");
+            ValidateMaterial();
+
             int nDof = NodesNo * 2;
+            var materials = Layers.Select(l => new Elasticity(l.YoungModulus, l.PoissonRatio, ProblemType))
+                .Prepend(new Elasticity(YoungModulus, PoissonRatio, ProblemType)).ToArray();
+            var elasticity = Elements.Select(e => materials[LayerOf(e)]).ToArray();
+            var triangles = new CsTriangle[ElementsNo];
 
-            bool[] constrained = new bool[nDof];
-            for (int i = 0; i < SupportsNo; i++)
+            bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
+            double axis = 1e-9 * Nodes.Max(n => Math.Abs(n.X)); // anything closer is on the axis
+            if (axisymmetric && Nodes.Any(n => n.X < -axis))
+                throw new InvalidOperationException("An axisymmetric model must lie on the right of the axis (X >= 0).");
+
+            // Nodes without elements have no stiffness, so they stay out of the system.
+            var free = new bool[nDof];
+            for (int i = 0; i < ElementsNo; i++)
             {
-                if (Supports[i].RestraintX == 1) constrained[getDOFx(Supports[i].NodeNo - 1)] = true;
-                if (Supports[i].RestraintY == 1) constrained[getDOFy(Supports[i].NodeNo - 1)] = true;
+                var e = Elements[i];
+                triangles[i] = new CsTriangle(Nodes[e.Node1 - 1], Nodes[e.Node2 - 1], Nodes[e.Node3 - 1], Thickness, axisymmetric);
+                if (!(triangles[i].Volume > 0))
+                    throw new InvalidOperationException($"Element {e.ElementNo} has zero area.");
+
+                foreach (int n in new[] { e.Node1, e.Node2, e.Node3 })
+                    free[n * 2 - 2] = free[n * 2 - 1] = true;
             }
 
-            int nFree = 0;
-            int[] map = new int[nDof];
-            for (int i = 0; i < nDof; i++)
-                map[i] = constrained[i] ? -1 : nFree++;
-
-            var builder = new SparseMatrix.Builder(nFree);
-            double[] rf = new double[nFree];
-
-            for (int e = 0; e < ElementsNo; e++)
+            var loads = new double[nDof];
+            foreach (var load in PointLoads)
             {
-                double[,] ke   = BuildElementStiffness(e);
-                int[]     dofs = GetElementDofs(e);
+                int dof = (load.NodeNo - 1) * 2;
+                if (!free[dof])
+                    throw new InvalidOperationException($"Node {load.NodeNo} is loaded but belongs to no element.");
+                loads[dof] += load.Fx;
+                loads[dof + 1] += load.Fy;
+            }
 
+            var isFixed = new bool[nDof];
+            foreach (var support in Supports)
+            {
+                if (support.RestraintX == 1) isFixed[support.NodeNo * 2 - 2] = true;
+                if (support.RestraintY == 1) isFixed[support.NodeNo * 2 - 1] = true;
+            }
+            ApplyConditions(isFixed, loads);
+            for (int i = 0; i < nDof; i++)
+                if (isFixed[i] || (axisymmetric && i % 2 == 0 && Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
+
+            double[] u = Solve(triangles, elasticity, free, loads);
+
+            var strains = new double[ElementsNo * 4];
+            var stresses = new double[ElementsNo * 4];
+            var reactions = new double[nDof];
+            Span<int> dofs = stackalloc int[6];
+            Span<double> ue = stackalloc double[6];
+            for (int i = 0; i < ElementsNo; i++)
+            {
+                GetElementDofs(i, dofs);
+                for (int j = 0; j < 6; j++) ue[j] = u[dofs[j]];
+
+                var stress = stresses.AsSpan(i * 4, 4);
+                triangles[i].Strain(ue, strains.AsSpan(i * 4, 4));
+                elasticity[i].Stress(strains.AsSpan(i * 4, 4), stress);
+
+                triangles[i].NodalForces(stress, ue);
+                for (int j = 0; j < 6; j++) reactions[dofs[j]] += ue[j];
+            }
+            for (int i = 0; i < nDof; i++)
+                reactions[i] = isFixed[i] ? reactions[i] - loads[i] : 0;
+
+            Strains = strains;
+            Stresses = stresses;
+            Reactions = reactions;
+            Deformations = u; // last: HasResults depends on it
+        }
+
+        private double[] Solve(CsTriangle[] triangles, Elasticity[] elasticity, bool[] free, double[] loads)
+        {
+            var map = new int[free.Length];
+            Array.Fill(map, -1);
+            int nFree = 0;
+            foreach (int node in NestedDissection.Order(Nodes, Elements))
+            {
+                if (free[node * 2]) map[node * 2] = nFree++;
+                if (free[node * 2 + 1]) map[node * 2 + 1] = nFree++;
+            }
+
+            // upper triangle of each 6x6 element matrix = 21 entries
+            var rows = new int[ElementsNo * 21];
+            var cols = new int[ElementsNo * 21];
+            var values = new double[ElementsNo * 21];
+            int count = 0;
+            Span<int> dofs = stackalloc int[6];
+            Span<double> ke = stackalloc double[36];
+            for (int i = 0; i < ElementsNo; i++)
+            {
+                triangles[i].Stiffness(elasticity[i], ke);
+                GetElementDofs(i, dofs);
                 for (int a = 0; a < 6; a++)
                 {
-                    int ra = map[dofs[a]];
-                    if (ra < 0) continue;
+                    int row = map[dofs[a]];
+                    if (row < 0) continue;
                     for (int b = 0; b < 6; b++)
                     {
-                        int rb = map[dofs[b]];
-                        if (rb < 0) continue;
-                        // Feed only upper triangle; Build() mirrors each off-diagonal entry.
-                        // Adding both (ra,rb) and (rb,ra) would double-count off-diagonals.
-                        if (ra <= rb)
-                            builder.Add(ra, rb, ke[a, b]);
+                        int col = map[dofs[b]];
+                        if (col < row) continue;
+                        rows[count] = row;
+                        cols[count] = col;
+                        values[count++] = ke[a * 6 + b];
                     }
                 }
             }
 
-            for (int i = 0; i < nDof; i++)
-                if (map[i] >= 0) rf[map[i]] = r[i];
+            var f = new double[nFree];
+            for (int i = 0; i < map.Length; i++)
+                if (map[i] >= 0) f[map[i]] = loads[i];
 
-            double[] uf = PCG.Solve(builder.Build(), rf);
+            double[] solution = SparseCholesky.Solve(nFree, rows, cols, values, count, f)
+                ?? throw new InvalidOperationException(
+                    "The structure can move freely: add supports, or connect the loose parts of the mesh.");
 
-            double[] u = new double[nDof];
-            for (int i = 0; i < nDof; i++)
-                if (map[i] >= 0) u[i] = uf[map[i]];
-
+            var u = new double[map.Length];
+            for (int i = 0; i < map.Length; i++)
+                if (map[i] >= 0) u[i] = solution[map[i]];
             return u;
         }
 
-        private double MaxKgiiPower(ref double[,] Kg)
+        private void GetElementDofs(int element, Span<int> dofs)
         {
-            double max = 0;
-
-            for (int i = 0; i <= Kg.GetLength(0) - 1; i++)
-            {
-                var value = Math.Abs(Kg[i, 0]);
-                if (value > max)
-                    max = value;
-            }
-            if (max <= double.Epsilon)
-                return 0;
-            double p = Math.Log10(max);
-            return p;
+            var e = Elements[element];
+            dofs[0] = e.Node1 * 2 - 2; dofs[1] = e.Node1 * 2 - 1;
+            dofs[2] = e.Node2 * 2 - 2; dofs[3] = e.Node2 * 2 - 1;
+            dofs[4] = e.Node3 * 2 - 2; dofs[5] = e.Node3 * 2 - 1;
         }
 
-        private bool TestKe(ref double[,] Ke)
-        {
-            for (var i = 0; i <= 5; i++)
-            {
-                if (Ke[i, i] < 0.0000001)
-                    return false;
-            }
-
-            for (var i = 0; i <= 5; i++)
-            {
-                for (var j = 0; j <= 5; j++)
-                {
-                    if (Math.Abs(Ke[i, j] - Ke[j, i]) > 0.00001)
-                        return false;
-                }
-            }
-            return true;
-        }
-
-        private void AssembleKg(ref double[,] Ke, ref double[,] Kg, int ElementNo)
-        {
-            int[] dofs =
-            {
-                getDOFx(Elements[ElementNo].Node1 - 1),
-                getDOFy(Elements[ElementNo].Node1 - 1),
-                getDOFx(Elements[ElementNo].Node2 - 1),
-                getDOFy(Elements[ElementNo].Node2 - 1),
-                getDOFx(Elements[ElementNo].Node3 - 1),
-                getDOFy(Elements[ElementNo].Node3 - 1)
-            };
-
-            // Place the upper triangle of the elemental stiffness matrix in the global matrix in proper position
-
-            for (int i = 0; i <= 5; i++) // each dof of the ke
-            {
-                var dofi = dofs[i];
-
-                for (int j = 0; j <= 5; j++)
-                {
-                    var dofj = dofs[j] - dofi;
-
-                    if (dofj >= 0)
-                        Kg[dofi, dofj] = Kg[dofi, dofj] + Ke[i, j];
-
-                    //var dofj = dofs[j];
-                    //Kg[dofi, dofj] = Kg[dofi, dofj] + Ke[i, j];
-                }
-            }
-        }
-
-        private int getDOFx(int NodeNo)
-        {
-            int nDofsPerNode = 2;
-            return (NodeNo) * nDofsPerNode;
-        }
-
-        private int getDOFy(int NodeNo)
-        {
-            int nDofsPerNode = 2;
-            return NodeNo * nDofsPerNode + 1;
-        }
-
-        private int getHalfBandWidth()
-        {
-            int maxDiff = 0;
-            int[] n = new int[3];
-
-            for (int i = 0; i < ElementsNo; i++)
-            {
-                n[0] = Elements[i].Node1;
-                n[1] = Elements[i].Node2;
-                n[2] = Elements[i].Node3;
-
-                var diff = n.Max() - n.Min();
-
-                if (maxDiff < diff)
-                    maxDiff = diff;
-            }
-
-            // now we have maxdiff
-            // half band width is maxdiff * 2. 2 because there are 2 dofs per node
-
-            int hbw = (maxDiff + 1) * 2;
-
-            if (hbw > NodesNo * 2)
-                hbw = NodesNo * 2;
-
-            return hbw;
-        }
-
-        /// <summary>
-        /// Multiplies matrix a by vector b and returns the product
-        ///</summary>
-        ///<param name="a"></param>
-        ///<param name="b"></param>
-        ///<returns></returns>
-        private double[] MultiplyMatrixWithVector(ref double[,] a, ref double[] b)
-        {
-            int aRows = a.GetLength(0);
-            int aCols = a.GetLength(1);
-            double[] ab = new double[aRows]; // output will be a vector
-            for (int i = 0; i <= aRows - 1; i++)
-            {
-                ab[i] = 0.0;
-                for (int j = 0; j <= aCols - 1; j++)
-                    ab[i] += a[i, j] * b[j];
-            }
-
-            return ab;
-        }
+        #endregion
 
         #region Model Report
 
@@ -332,6 +463,9 @@ namespace FEMaster.Core
             StringBuilder sb = new StringBuilder();
 
             sb.AppendLine("Model Statistics:");
+            sb.AppendLine("Problem type: " + ProblemType + (ProblemType == ProblemTypes.Axisymmetric ? " (x = r, y = z, z = hoop; forces for the full ring)" : ""));
+            sb.AppendLine($"Material: E = {YoungModulus}, nu = {PoissonRatio}");
+            foreach (var l in Layers) sb.AppendLine($"Material below y = {l.Top}: E = {l.YoungModulus}, nu = {l.PoissonRatio}");
             sb.AppendLine("Number of Nodes: " + NodesNo);
             sb.AppendLine("Number of Elements: " + ElementsNo);
             sb.AppendLine("Number of Variables: " + NodesNo * 2);
@@ -345,29 +479,29 @@ namespace FEMaster.Core
             for (var i = 0; i < NodesNo; i++)
             {
                 s = i + 1 + "\t" + "\t";
-                var dof = getDOFx(i);
+                var dof = i * 2;
                 s = s + Deformations[dof] + "\t" + "\t";
                 s = s + Deformations[dof + 1];
 
                 sb.AppendLine(s);
             }
 
+            sb.AppendLine("");
+            sb.AppendLine("Reactions:");
+            sb.AppendLine("Node" + "\t" + "\t" + "Rx" + "\t" + "\t" + "Ry");
+            foreach (int i in Enumerable.Range(0, NodesNo).Where(n => Reactions[n * 2] != 0 || Reactions[n * 2 + 1] != 0))
+                sb.AppendLine(i + 1 + "\t" + "\t" + Reactions[i * 2] + "\t" + "\t" + Reactions[i * 2 + 1]);
+            sb.AppendLine("");
+
             // Element stresses and strains
 
             sb.AppendLine("Stresses and Strains:");
-            sb.AppendLine("Element" + "\t" + "\t" + "sx" + "\t" + "\t" + "sy" + "\t" + "\t" + "txy" + "\t" + "\t" + "ex" + "\t" + "\t" + "ey" + "\t" + "\t" + "gamma_xy");
+            sb.AppendLine(string.Join("\t\t", "Element", "sx", "sy", "txy", "sz", "ex", "ey", "gamma_xy", "ez"));
 
             for (var i = 0; i < ElementsNo; i++)
             {
-                s = i + 1 + "\t" + "\t";
-
-                s = s + Elements[i].Stresses[0] + "\t" + "\t";
-                s = s + Elements[i].Stresses[1] + "\t" + "\t";
-                s = s + Elements[i].Stresses[2] + "\t" + "\t";
-
-                s = s + Elements[i].Strains[0] + "\t" + "\t";
-                s = s + Elements[i].Strains[1] + "\t" + "\t";
-                s = s + Elements[i].Strains[2];
+                s = i + 1 + "\t" + "\t" + string.Join("\t\t",
+                    Stresses.Skip(i * 4).Take(4).Concat(Strains.Skip(i * 4).Take(4)));
 
                 sb.AppendLine(s);
             }
@@ -401,231 +535,175 @@ namespace FEMaster.Core
             sb.AppendLine("Minimum Displacement in Y direction = " + uyMin.ToString(CultureInfo.InvariantCulture));
 
             sb.AppendLine("");
-            sb.AppendLine("Output generated by btFEM at " + DateTime.Now.ToLongDateString());
+            sb.AppendLine("Output generated by FEMaster 2D at " + DateTime.Now.ToLongDateString());
 
             return sb.ToString();
         }
 
         #endregion
 
-        #region Static Methods
+        #region File Format
 
+        // Outline data lives in comment lines with this prefix, so older readers skip it.
+        private const string Directive = "%!";
+
+        /// <summary>Reads a model; on failure reports one error and returns null.</summary>
         public static Model Load(Stream stream, Action<Exception> error = null)
         {
+            try
+            {
+                using (var reader = new StreamReader(stream))
+                    return Read(reader);
+            }
+            catch (Exception exception)
+            {
+                error?.Invoke(exception);
+                return null;
+            }
+        }
+
+        private static Model Read(TextReader reader)
+        {
             var model = new Model();
+            var contours = new List<(double, double)[]>();
+            var conditions = new List<string[]>();
+            var layers = new List<Layer>();
+            var lines = new Queue<(int No, string Text)>();
+            int lineNo = 0;
 
-            using (StreamReader reader = new StreamReader(stream))
+            for (string line; (line = reader.ReadLine()) != null;)
             {
-                try
-                {
-                    ReadModelHeader(reader, model, error);
-                    ReadModelNodeItems(reader, model, error);
-                    ReadModelElementItems(reader, model, error);
-                    ReadModelLoadItems(reader, model, error);
-                    ReadModelSupportItems(reader, model, error);
-
-                    if (!IsValid(model))
-                    {
-                        error?.Invoke(new InvalidDataException("Model file is incomplete or contains invalid counts."));
-                        return null;
-                    }
-                }
-                catch (Exception exception)
-                {
-                    error?.Invoke(exception);
-                    return null;
-                }
+                lineNo++;
+                line = line.Trim();
+                if (line.StartsWith(Directive, StringComparison.Ordinal))
+                    ReadDirective(line.Substring(Directive.Length));
+                else if (line.Length > 0 && line[0] != '%')
+                    lines.Enqueue((lineNo, line));
             }
+            model.Contours = contours.ToArray();
+            model.Layers = layers.ToArray();
+            model.Conditions = conditions.Select(c => ReadCondition(c, contours)).ToArray();
 
+            var header = Next(7);
+            int nodes = Count(header[0]), elements = Count(header[1]), loads = Count(header[2]), supports = Count(header[3]);
+            model.YoungModulus = Number(header[4]);
+            model.PoissonRatio = Number(header[5]);
+            model.Thickness = Number(header[6]);
+            if (header.Length > 7) model.ProblemType = (ProblemTypes)Integer(header[7]);
+            if (!Enum.IsDefined(model.ProblemType)) throw new InvalidDataException("Unknown problem type.");
+
+            if (contours.Count == 0 && (nodes == 0 || elements == 0))
+                throw new InvalidDataException("The model file has no nodes or no elements.");
+
+            // Files refer to nodes by number; inside the program number = index + 1.
+            var index = new Dictionary<int, int>();
+            model.Nodes = ReadItems(nodes, 3, (f, i) =>
+            {
+                index.Add(Integer(f[0]), i + 1);
+                return new Node(i + 1, Number(f[1]), Number(f[2]));
+            });
+            int NodeNo(string text) => index.TryGetValue(Integer(text), out int no)
+                ? no : throw new InvalidDataException($"node {text.Trim()} does not exist");
+
+            model.Elements = ReadItems(elements, 4, (f, i) =>
+                new TriangleElement(Integer(f[0]), NodeNo(f[1]), NodeNo(f[2]), NodeNo(f[3])));
+            model.PointLoads = ReadItems(loads, 4, (f, i) =>
+                new PointLoad(Integer(f[0]), NodeNo(f[1]), Number(f[2]), Number(f[3])));
+            model.Supports = ReadItems(supports, 4, (f, i) =>
+                new Support(Integer(f[0]), NodeNo(f[1]), Integer(f[2]), Integer(f[3])));
             return model;
-        }
 
-        private static bool IsValid(Model model)
-        {
-            return model != null
-                && model.NodesNo > 0
-                && model.ElementsNo > 0
-                && model.LoadsNo >= 0
-                && model.SupportsNo >= 0
-                && model.Nodes != null && model.Nodes.Length == model.NodesNo
-                && model.Elements != null && model.Elements.Length == model.ElementsNo
-                && model.PointLoads != null && model.PointLoads.Length == model.LoadsNo
-                && model.Supports != null && model.Supports.Length == model.SupportsNo;
-        }
-
-        private static void ReadModelSupportItems(StreamReader reader, Model model, Action<Exception> error = null)
-        {
-            try
+            T[] ReadItems<T>(int count, int fields, Func<string[], int, T> create)
             {
-                model.Supports = new Support[model.SupportsNo];
-
-                for (int i = 0; i < model.SupportsNo; i++)
+                if (count > lines.Count) throw new InvalidDataException("The model file is incomplete.");
+                var items = new T[count];
+                for (int i = 0; i < count; i++)
                 {
-                    var line = ReadLine(reader).Replace("\t", string.Empty);
-
+                    int no = lines.Peek().No;
                     try
                     {
-                        var buffer = line.Split(',');
-
-                        var sn = buffer[0].ToInt();
-                        var nn = buffer[1].ToInt();
-                        var rx = buffer[2].ToInt();
-                        var ry = buffer[3].ToInt();
-
-                        model.Supports[i] = new Support(sn, nn, rx, ry);
+                        items[i] = create(Next(fields), i);
                     }
                     catch (Exception exception)
                     {
-                        error?.Invoke(exception);
+                        throw new InvalidDataException($"Line {no}: {exception.Message}", exception);
                     }
                 }
+                return items;
             }
-            catch (Exception exception)
+
+            string[] Next(int fields)
             {
-                error?.Invoke(exception);
+                if (lines.Count == 0) throw new InvalidDataException("The model file is incomplete.");
+                var parts = lines.Dequeue().Text.Split(',');
+                return parts.Length >= fields ? parts : throw new InvalidDataException($"{fields} values expected.");
             }
-        }
 
-        private static void ReadModelLoadItems(StreamReader reader, Model model, Action<Exception> error = null)
-        {
-            try
+            void ReadDirective(string text)
             {
-                model.PointLoads = new PointLoad[model.LoadsNo];
-
-                for (int i = 0; i < model.LoadsNo; i++)
+                var parts = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 3 && parts[0] == "mesh")
                 {
-                    var line = ReadLine(reader).Replace("\t", string.Empty);
-
-                    try
-                    {
-                        var buffer = line.Split(',');
-
-                        var ln = buffer[0].ToInt();
-                        var nn = buffer[1].ToInt();
-                        var fx = buffer[2].ToDouble();
-                        var fy = buffer[3].ToDouble();
-
-                        model.PointLoads[i] = new PointLoad(ln, nn, fx, fy);
-                    }
-                    catch (Exception exception)
-                    {
-                        error?.Invoke(exception);
-                    }
+                    model.MeshSize = Number(parts[1]);
+                    model.IsMeshGenerated = parts[2] == "1";
                 }
-            }
-            catch (Exception exception)
-            {
-                error?.Invoke(exception);
-            }
-        }
-
-        private static void ReadModelElementItems(StreamReader reader, Model model, Action<Exception> error = null)
-        {
-            try
-            {
-                model.Elements = new TriangleElement[model.ElementsNo];
-
-                for (int i = 0; i < model.ElementsNo; i++)
+                else if (parts.Length == 7 && parts[0] == "condition") conditions.Add(parts);
+                else if (parts.Length == 5 && parts[0] == "layer")
+                    layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
+                else if (parts.Length >= 7 && parts.Length % 2 == 1 && parts[0] == "contour")
                 {
-                    var line = ReadLine(reader).Replace("\t", string.Empty);
-
-                    try
-                    {
-                        var buffer = line.Split(',');
-
-                        var nn = buffer[0].ToInt();
-                        var n1 = buffer[1].ToInt();
-                        var n2 = buffer[2].ToInt();
-                        var n3 = buffer[3].ToInt();
-
-                        model.Elements[i] = new TriangleElement(nn, n1, n2, n3);
-                    }
-                    catch (Exception exception)
-                    {
-                        error?.Invoke(exception);
-                    }
+                    contours.Add(Enumerable.Range(0, parts.Length / 2)
+                        .Select(i => (Number(parts[2 * i + 1]), Number(parts[2 * i + 2]))).ToArray());
                 }
-            }
-            catch (Exception exception)
-            {
-                error?.Invoke(exception);
             }
         }
 
-        private static void ReadModelNodeItems(StreamReader reader, Model model, Action<Exception> error = null)
+        private static int Integer(string text) => int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+
+        private static int Count(string text)
         {
-            try
-            {
-                model.Nodes = new Node[model.NodesNo];
-
-                for (int i = 0; i < model.NodesNo; i++)
-                {
-                    var line = ReadLine(reader).Replace("\t", string.Empty);
-
-                    try
-                    {
-                        var buffer = line.Split(',');
-
-                        var nn = buffer[0].ToInt();
-                        var nx = buffer[1].ToDouble();
-                        var ny = buffer[2].ToDouble();
-
-                        model.Nodes[i] = new Node(nn, nx, ny);
-                    }
-                    catch (Exception exception)
-                    {
-                        error?.Invoke(exception);
-                    }
-                }
-            }
-            catch (Exception exception)
-            {
-                error?.Invoke(exception);
-            }
+            int count = Integer(text);
+            return count >= 0 ? count : throw new InvalidDataException("Negative item count.");
         }
 
-        private static void ReadModelHeader(StreamReader reader, Model model, Action<Exception> error = null)
+        private static double Number(string text)
         {
-            try
-            {
-                string line = ReadLine(reader);
-                string[] buffer = line.Split(',');
-
-                model.NodesNo = buffer[0].ToInt(); model.ElementsNo = buffer[1].ToInt();
-                model.LoadsNo = buffer[2].ToInt(); model.SupportsNo = buffer[3].ToInt();
-
-                model.YoungModulus = buffer[4].ToDouble();
-                model.PoissonRatio = buffer[5].ToDouble();
-                model.Thickness = buffer[6].ToDouble();
-            }
-            catch (Exception exception)
-            {
-                error?.Invoke(exception);
-            }
+            double value = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+            return double.IsFinite(value) ? value : throw new InvalidDataException($"'{text}' is not a finite number.");
         }
 
-        private static string ReadLine(StreamReader reader)
+        public void Save(string path)
         {
-            var line = string.Empty;
+            // Write aside first, so a failed save cannot destroy the existing file.
+            string temporary = path + ".tmp";
+            using (var writer = new StreamWriter(temporary))
+                Write(writer);
+            File.Move(temporary, path, true);
+        }
 
-            if (reader.EndOfStream)
-            {
-                return line;
-            }
+        public void Write(TextWriter writer)
+        {
+            void Line(FormattableString text) => writer.WriteLine(FormattableString.Invariant(text));
 
-            while (reader.EndOfStream == false)
-            {
-                line = reader.ReadLine()?.Trim();
+            writer.WriteLine("%nodes, elements, point loads, supports, E, Nu, Thk, problem type (0 plane stress, 1 plane strain, 2 axisymmetric)");
+            Line($"{NodesNo}, {ElementsNo}, {LoadsNo}, {SupportsNo}, {YoungModulus:R}, {PoissonRatio:R}, {Thickness:R}, {(int)ProblemType}");
+            Line($"{Directive}mesh {MeshSize:R} {(IsMeshGenerated ? 1 : 0)}");
+            foreach (var l in Layers)
+                Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");
+            foreach (var contour in Contours)
+                writer.WriteLine(Directive + "contour " + string.Join(" ", contour.Select(p => FormattableString.Invariant($"{p.X:R} {p.Y:R}"))));
 
-                if (string.IsNullOrEmpty(line)) continue;
+            foreach (var c in Conditions)
+                Line($"{Directive}condition {c.Kind} {c.Contour} {c.First} {c.Count} {c.X:R} {c.Y:R}");
 
-                if (line.Substring(0, 1) != "%")
-                {
-                    return line;
-                }
-            }
-
-            return line;
+            writer.WriteLine("\n%node number, x, y");
+            foreach (var n in Nodes) Line($"{n.NodeNo}, {n.X:R}, {n.Y:R}");
+            writer.WriteLine("\n%element number, n1, n2, n3");
+            foreach (var e in Elements) Line($"{e.ElementNo}, {e.Node1}, {e.Node2}, {e.Node3}");
+            writer.WriteLine("\n%load number, node, fx, fy");
+            foreach (var l in PointLoads) Line($"{l.LoadNo}, {l.NodeNo}, {l.Fx:R}, {l.Fy:R}");
+            writer.WriteLine("\n%support number, node, restraint x, restraint y");
+            foreach (var s in Supports) Line($"{s.SupportNo}, {s.NodeNo}, {s.RestraintX}, {s.RestraintY}");
         }
 
         #endregion

@@ -1,0 +1,257 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using FEMaster.Core;
+using FEMaster.Form.Controls;
+using FEMaster.Form.Drawing;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace FEMaster.Tests
+{
+    public class EditorTests : IDisposable
+    {
+        private readonly ITestOutputHelper output;
+        private readonly Viewport viewport = new Viewport { Size = new Size(1000, 800) };
+        private readonly ModelEditor editor = new ModelEditor();
+        private readonly MeshEntity mesh;
+        private readonly EditTool tool;
+        private readonly Scene scene;
+        private string failure;
+
+        public EditorTests(ITestOutputHelper output)
+        {
+            this.output = output;
+            viewport.Zoom = 5; // screen = (5x, 4000 - 5y - ty)
+            viewport.TranslateY = 3300;
+            mesh = new MeshEntity(editor.Model);
+            tool = new EditTool(editor, mesh, viewport);
+            tool.EditFailed += m => failure = m;
+            scene = new Scene(viewport);
+            scene.Attach(mesh);
+            scene.Attach(tool);
+        }
+
+        public void Dispose()
+        {
+            mesh.Dispose();
+            viewport.Dispose();
+        }
+
+        private MouseEventArgs At(double x, double y, int clicks = 1)
+        {
+            var p = Point.Round(viewport.WorldToScreen(new Point2D(x, y)));
+            return new MouseEventArgs(MouseButtons.Left, clicks, p.X, p.Y, 0);
+        }
+
+        private void Click(double x, double y, int clicks = 1)
+        {
+            tool.OnMouseButtonDown(At(x, y, clicks));
+            tool.OnMouseButtonUp(At(x, y, clicks));
+        }
+
+        private void Drag(double x0, double y0, double x1, double y1)
+        {
+            tool.OnMouseButtonDown(At(x0, y0));
+            tool.OnMouseMove(At(x1, y1));
+            tool.OnMouseButtonUp(At(x1, y1));
+        }
+
+        private Bitmap Paint()
+        {
+            var bitmap = new Bitmap(viewport.Width, viewport.Height);
+            viewport.DrawToBitmap(bitmap, new Rectangle(Point.Empty, viewport.Size));
+            return bitmap;
+        }
+
+        [Fact]
+        public void DrawMeshSupportLoadSolve()
+        {
+            tool.Mode = EditMode.Rectangle;
+            Click(0, 0); Click(100, 50);
+            tool.Mode = EditMode.Circle;
+            Click(50, 25); Click(60, 25);
+            Assert.Equal(new[] { (0.0, 0.0), (100, 0), (100, 50), (0, 50) }, editor.Model.Contours[0]);
+            Assert.Equal(32, editor.Model.Contours[1].Length);
+
+            editor.Apply(MeshGenerator.Generate);
+            Paint().Dispose();
+
+            tool.Mode = EditMode.Select;
+            Click(0, 22, clicks: 2);
+            Assert.Equal(editor.Model.Nodes.Count(n => n.X == 0), tool.Selection.Count);
+            editor.Apply(m => m.SetSupport(tool.Selection, true, true));
+            Assert.NotEmpty(tool.Selection); // survives edits that keep the mesh
+
+            Drag(98, -5, 103, 55);
+            Assert.All(tool.Selection, i => Assert.Equal(100, editor.Model.Nodes[i].X));
+            editor.Apply(m => m.DistributeLoad(tool.Selection, 0, -1000));
+            editor.Model.Analyse();
+            Assert.True(editor.Model.Deformations.Min() < 0);
+
+            // dragging a corner re-meshes and keeps the supports
+            Drag(100, 50, 120, 50);
+            Assert.Equal((120.0, 50.0), editor.Model.Contours[0][2]);
+            Assert.Equal(120, editor.Model.Nodes.Max(n => n.X));
+            Assert.Equal(editor.Model.Nodes.Count(n => n.X == 0), editor.Model.SupportsNo);
+            Assert.Empty(tool.Selection);
+            Assert.Null(failure);
+        }
+
+        [Fact]
+        public void PolygonClosesOnItsFirstPointAndBadShapesAreRefused()
+        {
+            tool.Mode = EditMode.Polygon;
+            Click(0, 0); Click(40, 0); Click(40, 0, 2); Click(0, 40); Click(0, 0);
+            Assert.Equal(new[] { (0.0, 0.0), (40, 0), (0, 40) }, editor.Model.Contours.Single());
+
+            Click(10, -10); Click(20, 30); Click(30, 30); tool.FinishPolygon();
+            Assert.Single(editor.Model.Contours);
+            Assert.NotNull(failure);
+
+            tool.Mode = EditMode.Select;
+            Click(20, 0);
+            Assert.Equal(0, tool.SelectedContour);
+            tool.DeleteSelection();
+            Assert.Empty(editor.Model.Contours);
+            editor.Undo();
+            Assert.Single(editor.Model.Contours);
+        }
+
+        [Fact]
+        public void SupportsAndLoadsArePlacedByClickingEdges()
+        {
+            tool.Mode = EditMode.Rectangle;
+            Click(0, 0); Click(100, 50);
+            tool.Mode = EditMode.Circle;
+            Click(50, 25); Click(60, 25);
+
+            // works before there is a mesh
+            tool.Mode = EditMode.Fixed;
+            Click(0, 25);
+            Assert.Equal(new Condition(ConditionKind.Support, 0, 3, 1, 1, 1), Assert.Single(editor.Model.Conditions));
+            tool.Mode = EditMode.FixX;
+            Click(0, 25); // replaces
+            Assert.Equal((1.0, 0.0), (editor.Model.Conditions.Single().X, editor.Model.Conditions.Single().Y));
+            Click(0, 25); // the same tool again removes
+            Assert.Empty(editor.Model.Conditions);
+            tool.Mode = EditMode.Fixed;
+            Click(0, 25);
+
+            tool.Mode = EditMode.Pressure;
+            tool.AskLoad = c => (5, 0);
+            Click(50, 35); // the whole circle is one edge
+            Assert.Contains(new Condition(ConditionKind.Pressure, 1, 0, 32, 5, 0), editor.Model.Conditions);
+            tool.Mode = EditMode.Force;
+            tool.AskLoad = c => null;
+            Click(100, 25);
+            Assert.Equal(2, editor.Model.Conditions.Length); // cancelled
+            tool.AskLoad = c => (0, -100);
+            Click(100, 50); // corner
+            Assert.Contains(new Condition(ConditionKind.Force, 0, 2, 0, 0, -100), editor.Model.Conditions);
+            Assert.Null(failure);
+
+            editor.Apply(MeshGenerator.Generate);
+            editor.Model.Analyse();
+            Assert.Equal(100, editor.Model.Reactions.Where((_, i) => i % 2 == 1).Sum(), 6);
+            tool.OnMouseMove(new MouseEventArgs(MouseButtons.None, 0, At(100, 25).X, At(100, 25).Y, 0));
+            Paint().Dispose();
+
+            Click(40, 5);
+            Assert.NotNull(failure);
+        }
+
+        [Fact]
+        public void ImportedMeshTakesConditionsOnItsNodes()
+        {
+            var m = CoreTests.Meshed(10, CoreTests.Rect(0, 0, 100, 50));
+            m.Contours = Array.Empty<(double, double)[]>();
+            m.IsMeshGenerated = false;
+            editor.Open(m);
+            tool.Mode = EditMode.Fixed;
+            Click(0, 22);
+            Assert.Equal(m.Nodes.Count(n => n.X == 0), editor.Model.SupportsNo);
+            Click(0, 22);
+            Assert.Equal(0, editor.Model.SupportsNo);
+            Click(0, 22);
+            tool.Mode = EditMode.Force;
+            tool.AskLoad = c => (0, -100);
+            Click(100, 22);
+            Assert.Empty(editor.Model.Conditions);
+            Assert.Equal(-100, editor.Model.PointLoads.Sum(l => l.Fy), 9);
+            editor.Model.Analyse();
+            Paint().Dispose();
+            Assert.Null(failure);
+        }
+
+        [Fact]
+        public void DeletingNodesBeforeRepaintIsSafe()
+        {
+            editor.Open(CoreTests.Meshed(10, CoreTests.Rect(0, 0, 100, 50)));
+            Paint().Dispose();
+            tool.SelectAll();
+            tool.DeleteSelection();
+            Click(50, 25);
+            Assert.Equal(0, editor.Model.NodesNo);
+            Paint().Dispose();
+        }
+
+        [Fact]
+        public void NeighbouringTrianglesLeaveNoGapOrOverlap()
+        {
+            using (var layer = new RasterLayer(50, 50))
+            {
+                int[] red = { Color.Red.ToArgb() };
+                PointF a = new PointF(3.3f, 4.1f), b = new PointF(44.7f, 9.2f), c = new PointF(40.1f, 46.9f), d = new PointF(6.6f, 38.4f), m = new PointF(21.7f, 23.3f);
+                int sum = 0;
+                foreach (var (p, q) in new[] { (a, b), (b, c), (c, d), (d, a) })
+                {
+                    layer.Clear();
+                    layer.FillTriangle(p, q, m, 0, 0, 0, red);
+                    sum += Count(layer);
+                }
+                layer.Clear();
+                foreach (var (p, q) in new[] { (a, b), (b, c), (c, d), (d, a) }) layer.FillTriangle(p, q, m, 0, 0, 0, red);
+                Assert.Equal(sum, Count(layer));
+                Assert.InRange(sum, 1300, 1450);
+
+                // lines and triangles far outside must be clipped
+                layer.DrawLine(new PointF(-1e6f, -1e6f), new PointF(1e6f, 1e6f), Color.White);
+                layer.FillTriangle(new PointF(-1e7f, -1e7f), new PointF(1e7f, 0), new PointF(0, 1e7f), 0, 0, 0, red);
+                Assert.Equal(2500, Count(layer));
+            }
+
+            static int Count(RasterLayer layer)
+            {
+                int n = 0;
+                for (int y = 0; y < 50; y++) for (int x = 0; x < 50; x++) if (layer.Bitmap.GetPixel(x, y).A == 255) n++;
+                return n;
+            }
+        }
+
+        [Fact]
+        public void LargeMeshIsPaintedOnceAndThenCopied()
+        {
+            var m = Model.Load(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Samples", "plhole.fem")), e => throw e);
+            m = MeshRefiner.Refine(MeshRefiner.Refine(m));
+            m.Analyse();
+            editor.Open(m);
+            mesh.ShowResult = ResultType.VonMises;
+            viewport.Zoom = 700 / (m.Nodes.Max(n => n.Y) - m.Nodes.Min(n => n.Y));
+            viewport.TranslateY = 800 * viewport.Zoom - 800;
+
+            Paint().Dispose();
+            var watch = Stopwatch.StartNew();
+            viewport.TranslateX += 1;
+            Paint().Dispose();
+            long full = watch.ElapsedMilliseconds;
+            watch.Restart();
+            Paint().Dispose();
+            output.WriteLine($"{m.ElementsNo} elements: redraw {full} ms, repeat {watch.ElapsedMilliseconds} ms");
+            Assert.True(watch.ElapsedMilliseconds < full);
+        }
+    }
+}

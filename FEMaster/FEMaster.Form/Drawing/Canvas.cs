@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Drawing;
@@ -24,6 +24,8 @@ namespace FEMaster.Form.Drawing
         public Func<PointF, Point2D> ScreenToWorld;
 
         public int ViewKey { get; set; }
+
+        public Size ViewSize { get; set; }
 
         #endregion
 
