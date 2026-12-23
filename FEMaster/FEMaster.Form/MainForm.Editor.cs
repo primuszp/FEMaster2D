@@ -82,7 +82,7 @@ namespace FEMaster.Form
             viewport.MouseMove += (s, e) =>
             {
                 var (x, y) = editTool.Snap(e.Location);
-                coordinateLabel.Text = FormattableString.CurrentCulture($"{Names.Axes(model.ProblemType).X} {x:G6}   {Names.Axes(model.ProblemType).Y} {y:G6}");
+                coordinateLabel.Text = FormattableString.CurrentCulture($"{Names.Axes(model).X} {x:G6}   {Names.Axes(model).Y} {y:G6}");
             };
             editor.Changed += () =>
             {
@@ -236,7 +236,7 @@ namespace FEMaster.Form
         private (double X, double Y)? AskLoad(Condition c)
         {
             bool ring = model.ProblemType == ProblemTypes.Axisymmetric;
-            var (x, y) = Names.Axes(model.ProblemType);
+            var (x, y) = Names.Axes(model);
             var values = c.Kind == ConditionKind.Pressure
                 ? ValueDialog.Ask(this, "Pressure", ("Pressure (+ pushes)", c.X))
                 : ValueDialog.Ask(this, ring ? "Total force on the full ring" : "Total force", ("F" + x, c.X), ("F" + y, c.Y));
@@ -360,7 +360,7 @@ namespace FEMaster.Form
             if (editTool.Selection.Count == 1 && model.HasResults)
             {
                 int i = editTool.Selection.First();
-                var (x, y) = Names.Axes(model.ProblemType);
+                var (x, y) = Names.Axes(model);
                 statusLabel.Text = $"Node {i + 1}   u{x}={model.Deformations[2 * i]:G4}   u{y}={model.Deformations[2 * i + 1]:G4}" +
                     $"   R{x}={model.Reactions[2 * i]:G4}   R{y}={model.Reactions[2 * i + 1]:G4}";
             }
@@ -374,7 +374,7 @@ namespace FEMaster.Form
             if (!model.HasResults) return info;
 
             foreach (var type in new[] { ResultType.SigmaX, ResultType.SigmaY, ResultType.TauXY, ResultType.SigmaZ, ResultType.VonMises })
-                info += $"   {Names.Of(type, model.ProblemType)} = {model.GetElementValue(type, index):G4}";
+                info += $"   {Names.Of(type, model)} = {model.GetElementValue(type, index):G4}";
             return info;
         }
 
@@ -389,7 +389,7 @@ namespace FEMaster.Form
             UpdateNames();
             int selected = conditionList.SelectedIndex;
             conditionList.Items.Clear();
-            conditionList.Items.AddRange(model.Conditions.Select(c => (object)Names.Of(c, model.ProblemType)).ToArray());
+            conditionList.Items.AddRange(model.Conditions.Select(c => (object)Names.Of(c, model)).ToArray());
             if (selected < conditionList.Items.Count) conditionList.SelectedIndex = selected;
             editTool.SelectedCondition = SelectedCondition;
             Text = $"{(fileName == null ? "Untitled" : Path.GetFileName(fileName))}{(editor.IsDirty ? "*" : "")} - FEMaster 2D";
@@ -398,14 +398,14 @@ namespace FEMaster.Form
         // Axisymmetric problems call the directions r and z.
         private void UpdateNames()
         {
-            var names = Names.Results(model.ProblemType);
+            var names = Names.Results(model);
             resultButton.Text = names[(int)meshEntity.ShowResult];
             if (resultButton.DropDownItems[1].Text == names[1]) return;
 
             foreach (var item in showMenu.DropDownItems.OfType<ToolStripMenuItem>().Concat(resultButton.DropDownItems.OfType<ToolStripMenuItem>()))
                 if (item.Tag is ResultType type) item.Text = names[(int)type];
 
-            var (x, y) = Names.Axes(model.ProblemType);
+            var (x, y) = Names.Axes(model);
             modeButtons.First(b => (EditMode)b.Tag == EditMode.FixX).Text = "Fix " + x;
             modeButtons.First(b => (EditMode)b.Tag == EditMode.FixY).Text = "Fix " + y;
         }

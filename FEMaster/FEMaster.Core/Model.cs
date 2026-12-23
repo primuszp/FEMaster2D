@@ -40,6 +40,12 @@ namespace FEMaster.Core
             set => layers = value.OrderByDescending(l => l.Top).ToArray();
         }
 
+        /// <summary>
+        /// Solves with six-node triangles, whose stress varies linearly, instead of three-node ones with constant stress.
+        /// The extra nodes in the middle of the sides exist in the solver only.
+        /// </summary>
+        public bool QuadraticElements { get; set; }
+
         public Node[] Nodes { get; set; } = Array.Empty<Node>();
 
         public TriangleElement[] Elements { get; set; } = Array.Empty<TriangleElement>();
@@ -67,32 +73,47 @@ namespace FEMaster.Core
         /// <summary>Support forces Rx, Ry per node.</summary>
         public double[] Reactions { get; private set; }
 
-        /// <summary>Epsilon x, epsilon y, gamma xy, epsilon z (hoop) per element.</summary>
-        public double[] Strains { get; private set; }
+        /// <summary>Epsilon x, epsilon y, gamma xy, epsilon z (hoop) at the three corners of every element.</summary>
+        public double[] CornerStrains { get; private set; }
 
-        /// <summary>Sigma x, sigma y, tau xy, sigma z (hoop) per element.</summary>
-        public double[] Stresses { get; private set; }
+        /// <summary>Sigma x, sigma y, tau xy, sigma z (hoop) at the three corners of every element.</summary>
+        public double[] CornerStresses { get; private set; }
 
         public bool HasResults => Deformations != null;
 
         public double GetDeformationX(int nodeIndex) => HasResults ? Deformations[nodeIndex * 2] : 0;
         public double GetDeformationY(int nodeIndex) => HasResults ? Deformations[nodeIndex * 2 + 1] : 0;
 
+        /// <summary>A stress or strain in the middle of an element.</summary>
         public double GetElementValue(ResultType type, int element)
         {
-            int k = element * 4;
+            Span<double> stress = stackalloc double[4], strain = stackalloc double[4];
+            for (int i = 0; i < 4; i++)
+            {
+                int k = element * 12 + i;
+                stress[i] = (CornerStresses[k] + CornerStresses[k + 4] + CornerStresses[k + 8]) / 3;
+                strain[i] = (CornerStrains[k] + CornerStrains[k + 4] + CornerStrains[k + 8]) / 3;
+            }
+            return Pick(type, stress, strain);
+        }
+
+        private double CornerValue(ResultType type, int corner)
+            => Pick(type, CornerStresses.AsSpan(corner * 4, 4), CornerStrains.AsSpan(corner * 4, 4));
+
+        private static double Pick(ResultType type, ReadOnlySpan<double> stress, ReadOnlySpan<double> strain)
+        {
             switch (type)
             {
-                case ResultType.SigmaX: return Stresses[k];
-                case ResultType.SigmaY: return Stresses[k + 1];
-                case ResultType.TauXY: return Stresses[k + 2];
-                case ResultType.EpsilonX: return Strains[k];
-                case ResultType.EpsilonY: return Strains[k + 1];
-                case ResultType.GammaXY: return Strains[k + 2];
-                case ResultType.SigmaZ: return Stresses[k + 3];
-                case ResultType.EpsilonZ: return Strains[k + 3];
+                case ResultType.SigmaX: return stress[0];
+                case ResultType.SigmaY: return stress[1];
+                case ResultType.TauXY: return stress[2];
+                case ResultType.EpsilonX: return strain[0];
+                case ResultType.EpsilonY: return strain[1];
+                case ResultType.GammaXY: return strain[2];
+                case ResultType.SigmaZ: return stress[3];
+                case ResultType.EpsilonZ: return strain[3];
                 case ResultType.VonMises:
-                    double sx = Stresses[k], sy = Stresses[k + 1], t = Stresses[k + 2], sz = Stresses[k + 3];
+                    double sx = stress[0], sy = stress[1], t = stress[2], sz = stress[3];
                     return Math.Sqrt(0.5 * ((sx - sy) * (sx - sy) + (sy - sz) * (sy - sz) + (sz - sx) * (sz - sx)) + 3 * t * t);
                 default: throw new ArgumentOutOfRangeException(nameof(type));
             }
@@ -105,49 +126,53 @@ namespace FEMaster.Core
         /// </summary>
         public double[] GetCornerValues(ResultType type, out double min, out double max)
         {
-            var corners = new double[ElementsNo * 3];
-            min = double.MaxValue;
-            max = double.MinValue;
-
+            double low = double.MaxValue, high = double.MinValue;
+            double[] corners;
             if (type >= ResultType.Ux)
             {
+                corners = new double[ElementsNo * 3];
                 for (int i = 0; i < corners.Length; i++)
                 {
-                    int n = Corner(i) - 1;
+                    int n = CornerNode(i);
                     double x = Deformations[n * 2], y = Deformations[n * 2 + 1];
-                    double v = type == ResultType.Ux ? x : type == ResultType.Uy ? y : Math.Sqrt(x * x + y * y);
-                    corners[i] = v;
-                    min = Math.Min(min, v);
-                    max = Math.Max(max, v);
+                    corners[i] = Limit(type == ResultType.Ux ? x : type == ResultType.Uy ? y : Math.Sqrt(x * x + y * y));
                 }
-                return corners;
             }
+            else corners = AverageAtNodes(i => Limit(CornerValue(type, i)));
+            min = low;
+            max = high;
+            return corners;
 
+            double Limit(double value)
+            {
+                low = Math.Min(low, value);
+                high = Math.Max(high, value);
+                return value;
+            }
+        }
+
+        private int CornerNode(int corner)
+        {
+            var e = Elements[corner / 3];
+            return (corner % 3 == 0 ? e.Node1 : corner % 3 == 1 ? e.Node2 : e.Node3) - 1;
+        }
+
+        // Averages values of the element corners at the nodes, separately for each layer.
+        private double[] AverageAtNodes(Func<int, double> valueAt)
+        {
             int perNode = Layers.Length + 1; // one average per node and layer
             var sums = new double[NodesNo * perNode];
             var counts = new int[NodesNo * perNode];
-            var slots = new int[corners.Length];
-            for (int i = 0; i < ElementsNo; i++)
+            var slots = new int[ElementsNo * 3];
+            for (int i = 0; i < slots.Length; i++)
             {
-                double v = GetElementValue(type, i);
-                min = Math.Min(min, v);
-                max = Math.Max(max, v);
-                int layer = LayerOf(Elements[i]);
-                for (int k = i * 3; k < i * 3 + 3; k++)
-                {
-                    int slot = slots[k] = (Corner(k) - 1) * perNode + layer;
-                    sums[slot] += v;
-                    counts[slot]++;
-                }
+                int slot = slots[i] = CornerNode(i) * perNode + LayerOf(Elements[i / 3]);
+                sums[slot] += valueAt(i);
+                counts[slot]++;
             }
+            var corners = new double[slots.Length];
             for (int i = 0; i < corners.Length; i++) corners[i] = sums[slots[i]] / counts[slots[i]];
             return corners;
-
-            int Corner(int i)
-            {
-                var e = Elements[i / 3];
-                return i % 3 == 0 ? e.Node1 : i % 3 == 1 ? e.Node2 : e.Node3;
-            }
         }
 
         #endregion
@@ -159,7 +184,7 @@ namespace FEMaster.Core
 
         public void ClearResults()
         {
-            Deformations = Reactions = Strains = Stresses = null;
+            Deformations = Reactions = CornerStrains = CornerStresses = null;
         }
 
         /// <summary>Fixes or frees the nodes; null leaves that direction as it is.</summary>
@@ -300,6 +325,8 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("Two layers have the same top.");
             if (!(Thickness > 0) || double.IsInfinity(Thickness))
                 throw new InvalidOperationException("The thickness must be positive.");
+            if (!(WheelSpacing >= 0) || double.IsInfinity(WheelSpacing))
+                throw new InvalidOperationException("The distance of the wheels cannot be negative.");
         }
 
         private void Validate(Layer l)
@@ -322,29 +349,23 @@ namespace FEMaster.Core
             if (ElementsNo == 0) throw new InvalidOperationException("The model has no elements.");
             ValidateMaterial();
 
-            int nDof = NodesNo * 2;
+            var mesh = new SolverMesh(this);
+            int nDof = mesh.Nodes.Length * 2;
             var materials = Layers.Select(l => new Elasticity(l.YoungModulus, l.PoissonRatio, ProblemType))
                 .Prepend(new Elasticity(YoungModulus, PoissonRatio, ProblemType)).ToArray();
             var elasticity = Elements.Select(e => materials[LayerOf(e)]).ToArray();
-            var triangles = new CsTriangle[ElementsNo];
 
             bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
             double axis = 1e-9 * Nodes.Max(n => Math.Abs(n.X)); // anything closer is on the axis
             if (axisymmetric && Nodes.Any(n => n.X < -axis))
                 throw new InvalidOperationException("An axisymmetric model must lie on the right of the axis (X >= 0).");
+            foreach (var e in Elements)
+                if (CsTriangle.SignedDoubleArea(Nodes[e.Node1 - 1], Nodes[e.Node2 - 1], Nodes[e.Node3 - 1]) == 0)
+                    throw new InvalidOperationException($"Element {e.ElementNo} has zero area.");
 
             // Nodes without elements have no stiffness, so they stay out of the system.
             var free = new bool[nDof];
-            for (int i = 0; i < ElementsNo; i++)
-            {
-                var e = Elements[i];
-                triangles[i] = new CsTriangle(Nodes[e.Node1 - 1], Nodes[e.Node2 - 1], Nodes[e.Node3 - 1], Thickness, axisymmetric);
-                if (!(triangles[i].Volume > 0))
-                    throw new InvalidOperationException($"Element {e.ElementNo} has zero area.");
-
-                foreach (int n in new[] { e.Node1, e.Node2, e.Node3 })
-                    free[n * 2 - 2] = free[n * 2 - 1] = true;
-            }
+            foreach (int n in mesh.Connectivity) free[n * 2] = free[n * 2 + 1] = true;
 
             var loads = new double[nDof];
             foreach (var load in PointLoads)
@@ -362,91 +383,124 @@ namespace FEMaster.Core
                 if (support.RestraintX == 1) isFixed[support.NodeNo * 2 - 2] = true;
                 if (support.RestraintY == 1) isFixed[support.NodeNo * 2 - 1] = true;
             }
-            ApplyConditions(isFixed, loads);
+            if (QuadraticElements && SupportsNo > 0)
+            {
+                // A boundary side with both ends supported is supported all along.
+                foreach (var (a, b, _) in BoundaryEdges())
+                {
+                    int middle = mesh.Side(a, b)[2];
+                    for (int d = 0; d < 2; d++) isFixed[middle * 2 + d] = isFixed[a * 2 + d] && isFixed[b * 2 + d];
+                }
+            }
+            ApplyConditions(mesh, isFixed, loads);
             for (int i = 0; i < nDof; i++)
-                if (isFixed[i] || (axisymmetric && i % 2 == 0 && Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
+                if (isFixed[i] || (axisymmetric && i % 2 == 0 && mesh.Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
 
-            var infinite = InfiniteElements(materials, loads);
-            double[] u = Solve(triangles, elasticity, infinite, free, loads);
+            var infinite = InfiniteElements(mesh, materials, loads);
+            double[] u = Solve(mesh, elasticity, infinite, free, loads);
 
-            var strains = new double[ElementsNo * 4];
-            var stresses = new double[ElementsNo * 4];
-            var reactions = new double[nDof];
-            Span<int> dofs = stackalloc int[6];
-            Span<double> ue = stackalloc double[6];
+            int size = mesh.PerElement * 2;
+            var strains = new double[ElementsNo * 12];
+            var stresses = new double[ElementsNo * 12];
+            var forces = new double[nDof];
+            var ue = new double[size];
+            var ke = new double[size * size];
             for (int i = 0; i < ElementsNo; i++)
             {
-                GetElementDofs(i, dofs);
-                for (int j = 0; j < 6; j++) ue[j] = u[dofs[j]];
+                var nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement);
+                for (int j = 0; j < size; j++) ue[j] = u[nodes[j / 2] * 2 + j % 2];
+                Node a = Nodes[nodes[0]], b = Nodes[nodes[1]], c = Nodes[nodes[2]];
+                var strain = strains.AsSpan(i * 12, 12);
+                if (QuadraticElements) new QuadraticTriangle(a, b, c, Thickness, axisymmetric).CornerStrains(ue, strain);
+                else
+                {
+                    new CsTriangle(a, b, c, Thickness, axisymmetric).Strain(ue, strain.Slice(0, 4));
+                    strain.Slice(0, 4).CopyTo(strain.Slice(4));
+                    strain.Slice(0, 4).CopyTo(strain.Slice(8));
+                }
+                for (int k = 0; k < 12; k += 4) elasticity[i].Stress(strain.Slice(k, 4), stresses.AsSpan(i * 12 + k, 4));
 
-                var stress = stresses.AsSpan(i * 4, 4);
-                triangles[i].Strain(ue, strains.AsSpan(i * 4, 4));
-                elasticity[i].Stress(strains.AsSpan(i * 4, 4), stress);
-
-                triangles[i].NodalForces(stress, ue);
-                for (int j = 0; j < 6; j++) reactions[dofs[j]] += ue[j];
+                Stiffness(mesh, i, elasticity[i], ke);
+                AddForces(nodes, ke);
             }
-            foreach (var (a, b, stiffness) in infinite)
+            foreach (var (nodes, stiffness) in infinite) AddForces(nodes, stiffness);
+
+            var reactions = new double[nDof];
+            for (int i = 0; i < nDof; i++) reactions[i] = isFixed[i] ? forces[i] - loads[i] : 0;
+            // The middle of a side is not a node of the model, so its share goes to the ends.
+            foreach (var (side, middle) in mesh.Middles)
             {
-                int[] at = { a * 2, a * 2 + 1, b * 2, b * 2 + 1 };
-                for (int i = 0; i < 4; i++)
-                    for (int j = 0; j < 4; j++) reactions[at[i]] += stiffness[i * 4 + j] * u[at[j]];
+                for (int d = 0; d < 2; d++)
+                {
+                    reactions[side.A * 2 + d] += reactions[middle * 2 + d] / 2;
+                    reactions[side.B * 2 + d] += reactions[middle * 2 + d] / 2;
+                }
             }
-            for (int i = 0; i < nDof; i++)
-                reactions[i] = isFixed[i] ? reactions[i] - loads[i] : 0;
 
-            Strains = strains;
-            Stresses = stresses;
-            Reactions = reactions;
-            Deformations = u; // last: HasResults depends on it
+            CornerStrains = strains;
+            CornerStresses = stresses;
+            Reactions = reactions.AsSpan(0, NodesNo * 2).ToArray();
+            double[] single = u.AsSpan(0, NodesNo * 2).ToArray();
+            Deformations = HasTwoWheels ? AddSecondWheel(single) : single; // last: HasResults depends on it
+
+            void AddForces(ReadOnlySpan<int> nodes, double[] matrix)
+            {
+                int n = nodes.Length * 2;
+                for (int r = 0; r < n; r++)
+                    for (int s = 0; s < n; s++) forces[nodes[r / 2] * 2 + r % 2] += matrix[r * n + s] * u[nodes[s / 2] * 2 + s % 2];
+            }
         }
 
-        private double[] Solve(CsTriangle[] triangles, Elasticity[] elasticity,
-            List<(int A, int B, double[] Stiffness)> infinite, bool[] free, double[] loads)
+        private void Stiffness(SolverMesh mesh, int element, in Elasticity elasticity, Span<double> ke)
+        {
+            bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
+            int at = element * mesh.PerElement;
+            Node a = mesh.Nodes[mesh.Connectivity[at]], b = mesh.Nodes[mesh.Connectivity[at + 1]], c = mesh.Nodes[mesh.Connectivity[at + 2]];
+            if (QuadraticElements) new QuadraticTriangle(a, b, c, Thickness, axisymmetric).Stiffness(elasticity, ke);
+            else new CsTriangle(a, b, c, Thickness, axisymmetric).Stiffness(elasticity, ke);
+        }
+
+        private double[] Solve(SolverMesh mesh, Elasticity[] elasticity,
+            List<(int[] Nodes, double[] Stiffness)> infinite, bool[] free, double[] loads)
         {
             var map = new int[free.Length];
             Array.Fill(map, -1);
             int nFree = 0;
-            foreach (int node in NestedDissection.Order(Nodes, Elements))
+            foreach (int node in NestedDissection.Order(mesh.Nodes, mesh.Connectivity, mesh.PerElement))
             {
                 if (free[node * 2]) map[node * 2] = nFree++;
                 if (free[node * 2 + 1]) map[node * 2 + 1] = nFree++;
             }
 
-            // upper triangle of each 6x6 element matrix = 21 entries, of a 4x4 one = 10
-            int size = ElementsNo * 21 + infinite.Count * 10;
+            // only the upper triangle of each symmetric matrix is stored
+            int side = mesh.PerElement * 2;
+            int size = ElementsNo * side * (side + 1) / 2 + infinite.Sum(e => e.Nodes.Length * (e.Nodes.Length * 2 + 1));
             var rows = new int[size];
             var cols = new int[size];
             var values = new double[size];
             int count = 0;
-            Span<int> dofs = stackalloc int[6];
-            Span<double> ke = stackalloc double[36];
+            var ke = new double[side * side];
             for (int i = 0; i < ElementsNo; i++)
             {
-                triangles[i].Stiffness(elasticity[i], ke);
-                GetElementDofs(i, dofs);
-                Add(dofs, ke);
+                Stiffness(mesh, i, elasticity[i], ke);
+                Add(mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement), ke);
             }
-            foreach (var (a, b, stiffness) in infinite)
-            {
-                dofs[0] = a * 2; dofs[1] = a * 2 + 1;
-                dofs[2] = b * 2; dofs[3] = b * 2 + 1;
-                Add(dofs.Slice(0, 4), stiffness);
-            }
+            foreach (var (nodes, stiffness) in infinite) Add(nodes, stiffness);
 
-            void Add(ReadOnlySpan<int> of, ReadOnlySpan<double> matrix)
+            void Add(ReadOnlySpan<int> nodes, double[] matrix)
             {
-                for (int a = 0; a < of.Length; a++)
+                int n = nodes.Length * 2;
+                for (int a = 0; a < n; a++)
                 {
-                    int row = map[of[a]];
+                    int row = map[nodes[a / 2] * 2 + a % 2];
                     if (row < 0) continue;
-                    for (int b = 0; b < of.Length; b++)
+                    for (int b = 0; b < n; b++)
                     {
-                        int col = map[of[b]];
+                        int col = map[nodes[b / 2] * 2 + b % 2];
                         if (col < row) continue;
                         rows[count] = row;
                         cols[count] = col;
-                        values[count++] = matrix[a * of.Length + b];
+                        values[count++] = matrix[a * n + b];
                     }
                 }
             }
@@ -465,14 +519,6 @@ namespace FEMaster.Core
             return u;
         }
 
-        private void GetElementDofs(int element, Span<int> dofs)
-        {
-            var e = Elements[element];
-            dofs[0] = e.Node1 * 2 - 2; dofs[1] = e.Node1 * 2 - 1;
-            dofs[2] = e.Node2 * 2 - 2; dofs[3] = e.Node2 * 2 - 1;
-            dofs[4] = e.Node3 * 2 - 2; dofs[5] = e.Node3 * 2 - 1;
-        }
-
         #endregion
 
         #region Model Report
@@ -486,6 +532,8 @@ namespace FEMaster.Core
             sb.AppendLine("Problem type: " + ProblemType + (ProblemType == ProblemTypes.Axisymmetric ? " (x = r, y = z, z = hoop; forces for the full ring)" : ""));
             sb.AppendLine($"Material: E = {YoungModulus}, nu = {PoissonRatio}");
             foreach (var l in Layers) sb.AppendLine($"Material below y = {l.Top}: E = {l.YoungModulus}, nu = {l.PoissonRatio}");
+            if (QuadraticElements) sb.AppendLine("Six-node elements; stresses and strains are those in the middle of the element");
+            if (HasTwoWheels) sb.AppendLine($"Two wheels, {WheelSpacing} apart; x = distance from the first, towards the second; z = across");
             sb.AppendLine("Number of Nodes: " + NodesNo);
             sb.AppendLine("Number of Elements: " + ElementsNo);
             sb.AppendLine("Number of Variables: " + NodesNo * 2);
@@ -518,10 +566,15 @@ namespace FEMaster.Core
             sb.AppendLine("Stresses and Strains:");
             sb.AppendLine(string.Join("\t\t", "Element", "sx", "sy", "txy", "sz", "ex", "ey", "gamma_xy", "ez"));
 
+            ResultType[] columns =
+            {
+                ResultType.SigmaX, ResultType.SigmaY, ResultType.TauXY, ResultType.SigmaZ,
+                ResultType.EpsilonX, ResultType.EpsilonY, ResultType.GammaXY, ResultType.EpsilonZ
+            };
             for (var i = 0; i < ElementsNo; i++)
             {
                 s = i + 1 + "\t" + "\t" + string.Join("\t\t",
-                    Stresses.Skip(i * 4).Take(4).Concat(Strains.Skip(i * 4).Take(4)));
+                    columns.Select(type => GetElementValue(type, i)));
 
                 sb.AppendLine(s);
             }
@@ -667,6 +720,8 @@ namespace FEMaster.Core
                     model.MeshSize = Number(parts[1]);
                     model.IsMeshGenerated = parts[2] == "1";
                 }
+                else if (parts.Length == 2 && parts[0] == "wheels") model.WheelSpacing = Number(parts[1]);
+                else if (parts.Length == 1 && parts[0] == "quadratic") model.QuadraticElements = true;
                 else if (parts.Length == 7 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
                     layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
@@ -708,6 +763,8 @@ namespace FEMaster.Core
             writer.WriteLine("%nodes, elements, point loads, supports, E, Nu, Thk, problem type (0 plane stress, 1 plane strain, 2 axisymmetric)");
             Line($"{NodesNo}, {ElementsNo}, {LoadsNo}, {SupportsNo}, {YoungModulus:R}, {PoissonRatio:R}, {Thickness:R}, {(int)ProblemType}");
             Line($"{Directive}mesh {MeshSize:R} {(IsMeshGenerated ? 1 : 0)}");
+            if (QuadraticElements) writer.WriteLine(Directive + "quadratic");
+            if (WheelSpacing != 0) Line($"{Directive}wheels {WheelSpacing:R}");
             foreach (var l in Layers)
                 Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");
             foreach (var contour in Contours)

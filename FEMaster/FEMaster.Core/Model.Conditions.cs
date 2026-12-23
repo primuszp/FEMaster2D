@@ -88,10 +88,10 @@ namespace FEMaster.Core
         /// <summary>Nodal forces that are equivalent to a load on an outline.</summary>
         public Dictionary<int, (double Fx, double Fy)> ForcesOn(
             (double X, double Y)[] outline, int first, int count, ConditionKind kind, double x, double y)
-            => ForcesOn(outline, first, count, kind, x, y, BoundaryEdges());
+            => ForcesOn(outline, first, count, kind, x, y, BoundaryEdges(), null);
 
         private Dictionary<int, (double Fx, double Fy)> ForcesOn((double X, double Y)[] outline, int first, int count,
-            ConditionKind kind, double x, double y, List<(int A, int B, int Apex)> boundary)
+            ConditionKind kind, double x, double y, List<(int A, int B, int Apex)> boundary, SolverMesh mesh)
         {
             if (count == 0) return NodesOn(outline, first, count, boundary).ToDictionary(n => n, n => (x, y));
 
@@ -110,6 +110,13 @@ namespace FEMaster.Core
                     double inward = Math.Sign(CsTriangle.SignedDoubleArea(a, b, Nodes[e.Apex])) / Distance(e.A, e.B);
                     fx = -x * (b.Y - a.Y) * inward;
                     fy = x * (b.X - a.X) * inward;
+                }
+                if (mesh?.Side(e.A, e.B) is { Length: 3 } side)
+                {
+                    // the same uniform traction, shared by three nodes
+                    double middle = (shareA + shareB) * 2 / 3;
+                    (shareA, shareB) = ((2 * shareA - shareB) / 3, (2 * shareB - shareA) / 3);
+                    Add(side[2], fx * middle, fy * middle);
                 }
                 Add(e.A, fx * shareA, fy * shareA);
                 Add(e.B, fx * shareB, fy * shareB);
@@ -132,7 +139,7 @@ namespace FEMaster.Core
             return (Math.PI * length * (2 * ra + rb) / 3, Math.PI * length * (ra + 2 * rb) / 3);
         }
 
-        private void ApplyConditions(bool[] isFixed, double[] loads)
+        private void ApplyConditions(SolverMesh mesh, bool[] isFixed, double[] loads)
         {
             if (Conditions.Length == 0) return;
 
@@ -143,14 +150,16 @@ namespace FEMaster.Core
                 if (c.Kind == ConditionKind.Infinite) continue;
                 if (c.Kind == ConditionKind.Support)
                 {
-                    foreach (int n in NodesOn(outline, c.First, c.Count, boundary))
+                    var nodes = c.IsPoint ? NodesOn(outline, c.First, 0, boundary)
+                        : EdgesOn(outline, c.First, c.Count, boundary).SelectMany(e => mesh.Side(e.A, e.B));
+                    foreach (int n in nodes)
                     {
                         if (c.X != 0) isFixed[n * 2] = true;
                         if (c.Y != 0) isFixed[n * 2 + 1] = true;
                     }
                     continue;
                 }
-                foreach (var f in ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y, boundary))
+                foreach (var f in ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y, boundary, mesh))
                 {
                     loads[f.Key * 2] += f.Value.Fx;
                     loads[f.Key * 2 + 1] += f.Value.Fy;
@@ -158,15 +167,15 @@ namespace FEMaster.Core
             }
         }
 
-        // Stiffness of the ground beyond the infinite edges, by node pair.
-        private List<(int A, int B, double[] Stiffness)> InfiniteElements(Elasticity[] materials, double[] loads)
+        // Stiffness of the ground beyond the infinite edges, by the nodes of each side.
+        private List<(int[] Nodes, double[] Stiffness)> InfiniteElements(SolverMesh mesh, Elasticity[] materials, double[] loads)
         {
-            var found = new List<(int A, int B, double[] Stiffness)>();
+            var found = new List<(int[] Nodes, double[] Stiffness)>();
             var infinite = Conditions.Where(c => c.Kind == ConditionKind.Infinite).ToList();
             if (infinite.Count == 0) return found;
 
             bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
-            var pole = LoadCenter(loads, axisymmetric);
+            var pole = LoadCenter(mesh.Nodes, loads, axisymmetric);
             var boundary = BoundaryEdges();
             foreach (var c in infinite)
             {
@@ -174,26 +183,27 @@ namespace FEMaster.Core
                 {
                     Node p = Nodes[a], q = Nodes[b], inside = Nodes[apex];
                     // Rays from the load must leave the model through the edge.
-                    double side = CsTriangle.SignedDoubleArea(p, q, pole) / CsTriangle.SignedDoubleArea(p, q, inside);
-                    if (!(side > 1e-9))
+                    double facing = CsTriangle.SignedDoubleArea(p, q, pole) / CsTriangle.SignedDoubleArea(p, q, inside);
+                    if (!(facing > 1e-9))
                         throw new InvalidOperationException("An infinite edge must be opposite the load, not in line with it or behind it.");
 
-                    var ke = new double[16];
+                    int[] side = mesh.Side(a, b);
+                    var ke = new double[side.Length * side.Length * 4];
                     InfiniteElement.Stiffness(p, q, pole, materials[LayerAt((p.Y + q.Y + inside.Y) / 3)], Thickness, axisymmetric, ke);
-                    found.Add((a, b, ke));
+                    found.Add((side, ke));
                 }
             }
             return found;
         }
 
-        private Node LoadCenter(double[] loads, bool axisymmetric)
+        private Node LoadCenter(Node[] nodes, double[] loads, bool axisymmetric)
         {
             double x = 0, y = 0, total = 0;
-            for (int i = 0; i < NodesNo; i++)
+            for (int i = 0; i < nodes.Length; i++)
             {
                 double size = Math.Sqrt(loads[i * 2] * loads[i * 2] + loads[i * 2 + 1] * loads[i * 2 + 1]);
-                x += size * Nodes[i].X;
-                y += size * Nodes[i].Y;
+                x += size * nodes[i].X;
+                y += size * nodes[i].Y;
                 total += size;
             }
             if (total == 0) throw new InvalidOperationException("A model with an infinite edge needs a load.");

@@ -59,18 +59,6 @@ namespace FEMaster.Core
             strain[2] = c1 * u[0] + b1 * u[1] + c2 * u[2] + b2 * u[3] + c3 * u[4] + b3 * u[5];
             strain[3] = h * (u[0] + u[2] + u[4]);
         }
-
-        /// <summary>Nodal forces that are in equilibrium with the given stress.</summary>
-        public void NodalForces(ReadOnlySpan<double> stress, Span<double> f)
-        {
-            double hoop = h * stress[3];
-            f[0] = Volume * (b1 * stress[0] + c1 * stress[2] + hoop);
-            f[1] = Volume * (c1 * stress[1] + b1 * stress[2]);
-            f[2] = Volume * (b2 * stress[0] + c2 * stress[2] + hoop);
-            f[3] = Volume * (c2 * stress[1] + b2 * stress[2]);
-            f[4] = Volume * (b3 * stress[0] + c3 * stress[2] + hoop);
-            f[5] = Volume * (c3 * stress[1] + b3 * stress[2]);
-        }
     }
 
     /// <summary>Terms of the isotropic [D] matrix.</summary>

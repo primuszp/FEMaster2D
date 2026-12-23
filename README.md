@@ -10,7 +10,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
 
 - **Drawing and Meshing**: Outlines with holes, automatic Delaunay mesh generation
 - **Direct Solver**: Sparse Cholesky factorization with nested dissection ordering
-- **Triangle Element Analysis**: Constant-strain triangle (CST) element formulation
+- **Triangle Element Analysis**: Three-node (constant strain) or six-node (linear strain) triangles
 - **Interactive Visualization**: Real-time mesh visualization with deformed shape overlays
 - **Post-Processing**: Stress and strain contour plotting with customizable legends
 - **Model Import/Export**: Support for custom FEM model file formats
@@ -29,6 +29,8 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
 
 - **Numerical Analysis**
   - Direct solver for static linear analysis, plane stress, plane strain or axisymmetric (solids of revolution)
+  - Six-node elements at the switch of a property: much more accurate stresses on the same mesh
+  - A second equal wheel beside the first one on layered ground, by adding up the axisymmetric solution
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 
@@ -52,6 +54,10 @@ A three-layer road pavement under a wheel load (`Samples/pavement.fem`), radial 
 
 Units are mm and MPa. Asphalt 150 mm (E = 5000, ν = 0.35), granular base 300 mm (E = 300, ν = 0.35), subgrade (E = 50, ν = 0.4)
 going on to infinity; 0.7 MPa on a circle of 150 mm radius; layers fully bonded.
+
+The same pavement under two wheels, 360 mm apart, horizontal strain across the axle in the plane of the wheels:
+
+![Two wheels](assets/two-wheels.png)
 
 ## Architecture
 
