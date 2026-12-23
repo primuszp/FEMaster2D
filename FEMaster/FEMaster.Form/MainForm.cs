@@ -105,6 +105,7 @@ namespace FEMaster.Form
         private void SetAnalysisRunning(bool running)
         {
             isAnalysing                        = running;
+            timeSlider.Enabled                 = !running;
             analyseMenuItem.Enabled            = !running;
             progressBar.Visible                = running;
             progressBar.MarqueeAnimationSpeed  = running ? 30 : 0;

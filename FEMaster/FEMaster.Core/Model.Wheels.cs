@@ -16,18 +16,17 @@ namespace FEMaster.Core
 
         // The problem is linear and the layers are level, so the second wheel makes the same field around its own center.
         // In the plane of both centers the radial and hoop directions of the two wheels coincide, so the components just add up.
-        private double[] AddSecondWheel(double[] single)
+        private TimeStep AddSecondWheel(TimeStep single, ElementFinder find)
         {
             var parts = new double[8][]; // stress and strain components of one wheel at the element corners
             for (int c = 0; c < 8; c++)
             {
-                double[] from = c < 4 ? CornerStresses : CornerStrains;
+                double[] from = c < 4 ? single.CornerStresses : single.CornerStrains;
                 int component = c % 4;
                 parts[c] = AverageAtNodes(k => from[k * 4 + component]);
             }
 
-            var find = new ElementFinder(this);
-            var u = (double[])single.Clone();
+            var u = (double[])single.Deformations.Clone();
             for (int i = 0; i < NodesNo; i++)
             {
                 double offset = Nodes[i].X - WheelSpacing;
@@ -35,13 +34,13 @@ namespace FEMaster.Core
                 for (int k = 0; k < 3; k++)
                 {
                     int n = CornerNode(element * 3 + k);
-                    u[i * 2] += Math.Sign(offset) * weights[k] * single[n * 2];
-                    u[i * 2 + 1] += weights[k] * single[n * 2 + 1];
+                    u[i * 2] += Math.Sign(offset) * weights[k] * single.Deformations[n * 2];
+                    u[i * 2 + 1] += weights[k] * single.Deformations[n * 2 + 1];
                 }
             }
 
-            var strains = (double[])CornerStrains.Clone();
-            var stresses = (double[])CornerStresses.Clone();
+            var strains = (double[])single.CornerStrains.Clone();
+            var stresses = (double[])single.CornerStresses.Clone();
             for (int i = 0; i < strains.Length / 4; i++)
             {
                 var e = Elements[i / 3];
@@ -62,10 +61,8 @@ namespace FEMaster.Core
                 }
             }
 
-            CornerStrains = strains;
-            CornerStresses = stresses;
-            Reactions = new double[NodesNo * 2]; // those of a ring have no meaning in this plane
-            return u;
+            // the reactions of a ring have no meaning in this plane
+            return new TimeStep(single.Time, single.IsLoaded, u, new double[NodesNo * 2], strains, stresses);
         }
 
         /// <summary>Finds the element at a point, with the help of a grid of cells.</summary>

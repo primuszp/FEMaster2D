@@ -31,6 +31,14 @@ and remove the slow assembly, solver and drawing code.
 - `WheelSpacing`: the axisymmetric solution is added to itself around the second center, in the vertical plane
   through both. It needs level layers without holes; anything else is reported as an error.
 
-**Non-goals:** curved elements, DXF import.
+**Fourth step: viscoelastic materials**
+- `Relaxation` of the project material and of each `Layer`: Prony terms on Young's modulus, constant Poisson's ratio.
+- With a constant Poisson's ratio the stress is the elastic one for an "effective" displacement, so the memory is kept
+  per node and term, not per element. The recursion is exact for a displacement that changes evenly during a step.
+- Steps are short after each change of the load and then double, so few different systems have to be factored.
+- `TimeSteps` holds the results of every step, `ShowTimeStep` picks the one all other code sees.
+- Checked against closed formulas and layered elastic theory with the correspondence principle.
+
+**Non-goals:** curved elements, DXF import, temperature shift, load histories other than on/off.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.
