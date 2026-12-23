@@ -147,7 +147,7 @@ namespace FEMaster.Core
             foreach (var c in Conditions)
             {
                 var outline = Contours[c.Contour];
-                if (c.Kind == ConditionKind.Infinite) continue;
+                if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature) continue;
                 if (c.Kind == ConditionKind.Support)
                 {
                     var nodes = c.IsPoint ? NodesOn(outline, c.First, 0, boundary)
@@ -168,9 +168,9 @@ namespace FEMaster.Core
         }
 
         // Stiffness of the ground beyond the infinite edges, by the nodes of each side.
-        private List<(int[] Nodes, int Material, double[] Stiffness)> InfiniteElements(SolverMesh mesh, Elasticity[] materials, double[] loads)
+        private List<Part> InfiniteElements(SolverMesh mesh, Elasticity[] materials, double[] loads)
         {
-            var found = new List<(int[] Nodes, int Material, double[] Stiffness)>();
+            var found = new List<Part>();
             var infinite = Conditions.Where(c => c.Kind == ConditionKind.Infinite).ToList();
             if (infinite.Count == 0) return found;
 
@@ -191,7 +191,7 @@ namespace FEMaster.Core
                     var ke = new double[side.Length * side.Length * 4];
                     int material = LayerAt((p.Y + q.Y + inside.Y) / 3);
                     InfiniteElement.Stiffness(p, q, pole, materials[material], Thickness, axisymmetric, ke);
-                    found.Add((side, material, ke));
+                    found.Add(new Part(side, material, ke, null) { IsSide = true });
                 }
             }
             return found;
@@ -216,7 +216,7 @@ namespace FEMaster.Core
             var c = new Condition(Enum.Parse<ConditionKind>(parts[1], true),
                 Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6]));
             if (c.Contour >= contours.Count || c.First >= contours[c.Contour].Length || c.Count > contours[c.Contour].Length
-                || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind is ConditionKind.Pressure or ConditionKind.Infinite))
+                || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind is ConditionKind.Pressure or ConditionKind.Infinite or ConditionKind.Temperature))
                 throw new InvalidDataException("A support or load refers to an outline that does not exist.");
             return c;
         }

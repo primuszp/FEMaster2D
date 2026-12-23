@@ -52,6 +52,27 @@ namespace FEMaster.Core
             }
         }
 
+        /// <summary>Fills the 3x3 matrix of heat conduction.</summary>
+        public void Conductivity(double conductivity, Span<double> matrix)
+        {
+            Span<double> b = stackalloc double[] { b1, b2, b3 };
+            Span<double> c = stackalloc double[] { c1, c2, c3 };
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) matrix[3 * i + j] = conductivity * Volume * (b[i] * b[j] + c[i] * c[j]);
+        }
+
+        /// <summary>Fills the 6x3 matrix that turns free (thermal) strains at the corners into nodal forces.</summary>
+        public void Expansion(in Elasticity d, Span<double> matrix)
+        {
+            Span<double> b = stackalloc double[] { b1, b2, b3 };
+            Span<double> c = stackalloc double[] { c1, c2, c3 };
+            for (int i = 0; i < 3; i++)
+            {
+                matrix.Slice(6 * i, 3).Fill(Volume * d.Hindered * (b[i] + h) / 3);
+                matrix.Slice(6 * i + 3, 3).Fill(Volume * d.Hindered * c[i] / 3);
+            }
+        }
+
         public void Strain(ReadOnlySpan<double> u, Span<double> strain)
         {
             strain[0] = b1 * u[0] + b2 * u[2] + b3 * u[4];
@@ -66,11 +87,16 @@ namespace FEMaster.Core
     {
         public readonly double D11, D12, D33;
         private readonly double outOfPlane; // plane stress: strain_z = outOfPlane * (strain_x + strain_y)
+        private readonly bool planeStress;
+
+        /// <summary>Stress for a unit strain in every direction in which the body cannot move freely.</summary>
+        public double Hindered => planeStress ? D11 + D12 : D11 + 2 * D12;
 
         public Elasticity(double modulus, double poisson, ProblemTypes type)
         {
             outOfPlane = 0;
-            if (type == ProblemTypes.PlaneStress)
+            planeStress = type == ProblemTypes.PlaneStress;
+            if (planeStress)
             {
                 double cf = modulus / (1.0 - poisson * poisson);
                 D11 = cf;
@@ -90,11 +116,12 @@ namespace FEMaster.Core
         public void Stress(Span<double> strain, Span<double> stress)
         {
             stress[2] = D33 * strain[2];
-            if (outOfPlane != 0)
+            if (planeStress)
             {
                 stress[0] = D11 * strain[0] + D12 * strain[1];
                 stress[1] = D12 * strain[0] + D11 * strain[1];
                 strain[3] = outOfPlane * (strain[0] + strain[1]);
+                stress[3] = 0;
                 return;
             }
             stress[0] = D11 * strain[0] + D12 * (strain[1] + strain[3]);

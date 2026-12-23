@@ -56,11 +56,12 @@ namespace FEMaster.Form.Drawing
                 EditMode.FixY => (ConditionKind.Support, 0, 1),
                 EditMode.Force => (ConditionKind.Force, 0, 0),
                 EditMode.Infinite => (ConditionKind.Infinite, 1, 0),
+                EditMode.Temperature => (ConditionKind.Temperature, 0, 1),
                 _ => (ConditionKind.Pressure, 0, 0)
             };
             var outlines = Outlines;
 
-            if (kind != ConditionKind.Pressure && kind != ConditionKind.Infinite)
+            if (kind is ConditionKind.Support or ConditionKind.Force)
                 for (int c = 0; c < outlines.Length; c++)
                     for (int i = 0; i < outlines[c].Length; i++)
                         if (Near(outlines[c][i], location) && IsCorner(outlines[c], i)) return new Condition(kind, c, i, 0, x, y);
@@ -110,7 +111,7 @@ namespace FEMaster.Form.Drawing
                 EditFailed?.Invoke(Outlines.Length == 0 ? "Draw an outline first." : "Click an edge or a corner of the outline.");
                 return;
             }
-            if (!IsLoad(target))
+            if (!HasValue(target))
             {
                 bool remove = IsPlaced(target);
                 SetCondition(remove ? target with { X = 0, Y = 0 } : target);
@@ -119,6 +120,8 @@ namespace FEMaster.Form.Drawing
         }
 
         private static bool IsLoad(Condition c) => c.Kind == ConditionKind.Force || c.Kind == ConditionKind.Pressure;
+
+        private static bool HasValue(Condition c) => IsLoad(c) || c.Kind == ConditionKind.Temperature;
 
         // A second click with the same support tool takes the support away.
         private bool IsPlaced(Condition support)
@@ -131,10 +134,10 @@ namespace FEMaster.Form.Drawing
                 fix[n].Any(s => s.RestraintX == 1) == (support.X != 0) && fix[n].Any(s => s.RestraintY == 1) == (support.Y != 0));
         }
 
-        /// <summary>Asks for new values of a load and stores them; zero removes the load.</summary>
+        /// <summary>Asks for new values of a load or temperature and stores them; zero removes the load.</summary>
         public void EditCondition(Condition load)
         {
-            if (IsLoad(load) && AskLoad?.Invoke(load) is { } value)
+            if (HasValue(load) && AskLoad?.Invoke(load) is { } value)
                 SetCondition(load with { X = value.X, Y = value.Y });
         }
 
@@ -143,8 +146,8 @@ namespace FEMaster.Form.Drawing
             Try(() => editor.Apply(m =>
             {
                 if (HasDrawing) { m.SetCondition(c); return; }
-                if (c.Kind == ConditionKind.Infinite)
-                    throw new InvalidOperationException("An infinite edge needs a drawn outline; this mesh was imported without one.");
+                if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature)
+                    throw new InvalidOperationException("This needs a drawn outline; this mesh was imported without one.");
                 var outline = Outlines[c.Contour];
                 if (c.Kind == ConditionKind.Support) m.SetSupport(m.NodesOn(outline, c.First, c.Count), c.X != 0, c.Y != 0);
                 else m.SetLoads(m.ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y));
@@ -165,6 +168,7 @@ namespace FEMaster.Form.Drawing
             {
                 ConditionKind.Force => "Click to set the force",
                 ConditionKind.Pressure => "Click to set the pressure",
+                ConditionKind.Temperature => "Click to set the temperature",
                 ConditionKind.Infinite => IsPlaced(hover) ? "Click to end the ground here" : "Click to continue to infinity",
                 _ when IsPlaced(hover) => "Click to remove the support",
                 _ => hover.X != 0 && hover.Y != 0 ? "Click to fix" : "Click to fix in " + (hover.X != 0 ? x : y)
@@ -194,7 +198,7 @@ namespace FEMaster.Form.Drawing
         private void DrawCondition(Graphics g, (double X, double Y)[][] outlines, Condition c, bool highlight)
         {
             var outline = outlines[c.Contour];
-            var color = IsLoad(c) ? Theme.Load : Theme.Support;
+            var color = IsLoad(c) ? Theme.Load : c.Kind == ConditionKind.Temperature ? Theme.Heat : Theme.Support;
             var stations = c.IsPoint
                 ? new List<(PointF P, PointF Out)> { (ToSymbols(outline[c.First]), OutwardAt(outlines, outline[c.First], c)) }
                 : Stations(outlines, c);
@@ -228,6 +232,10 @@ namespace FEMaster.Form.Drawing
                     Label("∞", 30);
                     break;
 
+                case ConditionKind.Temperature when c != hover:
+                    Label($"T = {c.X:G4}", 14, 0.25);
+                    break;
+
                 case ConditionKind.Force when !c.IsEmpty:
                     double size = Math.Sqrt(c.X * c.X + c.Y * c.Y);
                     var along = new PointF((float)(c.X / size), (float)(-c.Y / size));
@@ -253,9 +261,10 @@ namespace FEMaster.Form.Drawing
                     break;
             }
 
-            void Label(string text, float distance)
+            // a temperature often shares its edge with a load, so its label is not in the middle
+            void Label(string text, float distance, double at = 0.5)
             {
-                var (p, o) = stations[stations.Count / 2];
+                var (p, o) = stations[(int)(stations.Count * at)];
                 Glyphs.Label(g, text, Glyphs.Along(p, o, distance + 18 * Math.Abs(o.X)), color); // labels are wider than high
             }
         }

@@ -3,7 +3,7 @@ using System;
 namespace FEMaster.Core
 {
     /// <summary>Results at one moment; an elastic model has only one. For the arrays see the properties of <see cref="Model"/>.</summary>
-    public sealed record TimeStep(double Time, bool IsLoaded, double[] Deformations, double[] Reactions, double[] CornerStrains, double[] CornerStresses)
+    public sealed record TimeStep(double Time, bool IsLoaded, double[] Deformations, double[] Reactions, double[] CornerStrains, double[] CornerStresses, double[] Temperatures)
     {
         public double LargestDisplacement
         {

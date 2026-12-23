@@ -11,6 +11,8 @@ namespace FEMaster.Core
     {
         /// <summary>How the stiffness falls with time; empty = elastic.</summary>
         public PronyTerm[] Relaxation { get; init; } = Array.Empty<PronyTerm>();
+
+        public Thermal Thermal { get; init; }
     }
 
     /// <summary>

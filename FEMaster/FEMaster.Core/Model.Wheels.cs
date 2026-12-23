@@ -62,7 +62,7 @@ namespace FEMaster.Core
             }
 
             // the reactions of a ring have no meaning in this plane
-            return new TimeStep(single.Time, single.IsLoaded, u, new double[NodesNo * 2], strains, stresses);
+            return new TimeStep(single.Time, single.IsLoaded, u, new double[NodesNo * 2], strains, stresses, single.Temperatures);
         }
 
         /// <summary>Finds the element at a point, with the help of a grid of cells.</summary>

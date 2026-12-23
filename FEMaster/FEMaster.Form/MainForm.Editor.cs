@@ -188,6 +188,7 @@ namespace FEMaster.Form
                 ModeButton(EditMode.Fixed, "Fixed", "Fix in both directions." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
+                ModeButton(EditMode.Temperature, "Temp.", "Temperature of an edge. Heat does not pass through edges without one. Point at the edge and click. Remove it with Del in the list."),
                 ModeButton(EditMode.Infinite, "Infinite", "The ground continues to infinity beyond the edge, instead of a support. Point at an edge opposite the load and click. A second click removes it."),
                 ModeButton(EditMode.Force, "Force", "Total force, spread evenly over an edge, or on a corner." + onEdge),
                 ModeButton(EditMode.Pressure, "Pressure", "Pressure at right angles to an edge. Point at the edge and click.")
@@ -256,7 +257,7 @@ namespace FEMaster.Form
         private void PickTool(EditMode mode)
         {
             var nodes = editTool.Selection;
-            if (nodes.Count == 0 || mode < EditMode.Fixed || mode >= EditMode.Pressure)
+            if (nodes.Count == 0 || mode < EditMode.Fixed || mode is EditMode.Pressure or EditMode.Infinite or EditMode.Temperature)
             {
                 SetMode(mode);
                 return;
@@ -271,6 +272,8 @@ namespace FEMaster.Form
         {
             bool ring = model.ProblemType == ProblemTypes.Axisymmetric;
             var (x, y) = Names.Axes(model);
+            if (c.Kind == ConditionKind.Temperature)
+                return ValueDialog.Ask(this, "Temperature", ("Temperature of the edge", c.X)) is { } t ? (t[0], 1) : null;
             var values = c.Kind == ConditionKind.Pressure
                 ? ValueDialog.Ask(this, "Pressure", ("Pressure (+ pushes)", c.X))
                 : ValueDialog.Ask(this, ring ? "Total force on the full ring" : "Total force", ("F" + x, c.X), ("F" + y, c.Y));

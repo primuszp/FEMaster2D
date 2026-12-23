@@ -143,6 +143,11 @@ namespace FEMaster.Core
                 for (int i = 0; i < corners.Length; i++)
                 {
                     int n = CornerNode(i);
+                    if (type == ResultType.Temperature)
+                    {
+                        corners[i] = Limit(Temperatures[n]);
+                        continue;
+                    }
                     double x = Deformations[n * 2], y = Deformations[n * 2 + 1];
                     corners[i] = Limit(type == ResultType.Ux ? x : type == ResultType.Uy ? y : Math.Sqrt(x * x + y * y));
                 }
@@ -193,7 +198,7 @@ namespace FEMaster.Core
 
         public void ClearResults()
         {
-            Deformations = Reactions = CornerStrains = CornerStresses = null;
+            Deformations = Reactions = CornerStrains = CornerStresses = Temperatures = null;
             TimeSteps = Array.Empty<TimeStep>();
         }
 
@@ -329,7 +334,8 @@ namespace FEMaster.Core
         /// <summary>Throws if the material data has no physical meaning.</summary>
         public void ValidateMaterial()
         {
-            Validate(new Layer(0, YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation });
+            Validate(new Layer(0, YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal });
+            if (!double.IsFinite(InitialTemperature)) throw new InvalidOperationException("A temperature must be a finite number.");
             if (!(AnalysisTime >= 0 && LoadDuration >= 0) || double.IsInfinity(AnalysisTime + LoadDuration))
                 throw new InvalidOperationException("A time cannot be negative.");
             foreach (var layer in Layers) Validate(layer);
@@ -352,7 +358,10 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("Poisson's ratio must be between -1 and 0.5 (below 0.5 unless plane stress).");
             if (!(l.MeshSize >= 0) || double.IsInfinity(l.MeshSize))
                 throw new InvalidOperationException("The element size cannot be negative.");
-            if (!l.Relaxation.All(t => t.Share > 0 && t.Time > 0 && double.IsFinite(t.Time)) || !(l.Relaxation.Sum(t => t.Share) < 1))
+            var t = l.Thermal;
+            if (!(t.Conductivity >= 0 && t.Capacity >= 0 && t.C1 >= 0 && t.C2 >= 0) || !double.IsFinite(t.Conductivity + t.Capacity + t.Expansion + t.C1 + t.C2 + t.Reference))
+                throw new InvalidOperationException("Heat conductivity, heat capacity and the WLF constants cannot be negative.");
+            if (!l.Relaxation.All(p => p.Share > 0 && p.Time > 0 && double.IsFinite(p.Time)) || !(l.Relaxation.Sum(p => p.Share) < 1))
                 throw new InvalidOperationException("Relaxation terms need a positive share and time, and the shares must add up to less than 1.");
         }
 
@@ -382,6 +391,13 @@ namespace FEMaster.Core
                 foreach (var step in TimeSteps)
                     sb.AppendLine($"{step.Time}\t\t{(step.IsLoaded ? "yes" : "no")}\t\t{step.LargestDisplacement}");
                 sb.AppendLine($"All results below are those at time {TimeSteps[CurrentStep].Time}");
+                sb.AppendLine("");
+            }
+
+            if (Temperatures.Any(t => t != Temperatures[0]))
+            {
+                sb.AppendLine("Temperatures:");
+                for (int i = 0; i < NodesNo; i++) sb.AppendLine($"{i + 1}\t\t{Temperatures[i]}");
                 sb.AppendLine("");
             }
 
@@ -497,6 +513,7 @@ namespace FEMaster.Core
             var contours = new List<(double, double)[]>();
             var conditions = new List<string[]>();
             var layers = new List<Layer>();
+            var thermals = new List<(int Material, Thermal Values)>();
             var relaxations = new List<(int Material, PronyTerm[] Terms)>();
             var lines = new Queue<(int No, string Text)>();
             int lineNo = 0;
@@ -511,6 +528,12 @@ namespace FEMaster.Core
                     lines.Enqueue((lineNo, line));
             }
             model.Contours = contours.ToArray();
+            foreach (var (material, values) in thermals)
+            {
+                if (material == 0) model.Thermal = values;
+                else if (material <= layers.Count) layers[material - 1] = layers[material - 1] with { Thermal = values };
+                else throw new InvalidDataException("Thermal data refers to a layer that does not exist.");
+            }
             foreach (var (material, terms) in relaxations)
             {
                 if (material == 0) model.Relaxation = terms;
@@ -584,6 +607,9 @@ namespace FEMaster.Core
                     model.IsMeshGenerated = parts[2] == "1";
                 }
                 else if (parts.Length == 2 && parts[0] == "wheels") model.WheelSpacing = Number(parts[1]);
+                else if (parts.Length == 2 && parts[0] == "temperature") model.InitialTemperature = Number(parts[1]);
+                else if (parts.Length == 8 && parts[0] == "thermal")
+                    thermals.Add((Count(parts[1]), new Thermal(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]), Number(parts[7]))));
                 else if (parts.Length == 3 && parts[0] == "time")
                 {
                     model.AnalysisTime = Number(parts[1]);
@@ -648,7 +674,14 @@ namespace FEMaster.Core
             foreach (var l in Layers)
                 Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");
             if (AnalysisTime != 0 || LoadDuration != 0) Line($"{Directive}time {AnalysisTime:R} {LoadDuration:R}");
+            if (InitialTemperature != 0) Line($"{Directive}temperature {InitialTemperature:R}");
             int material = 0; // 0 = project, then the layers from the top down
+            foreach (var t in Layers.Select(l => l.Thermal).Prepend(Thermal))
+            {
+                if (t != default) Line($"{Directive}thermal {material} {t.Conductivity:R} {t.Capacity:R} {t.Expansion:R} {t.C1:R} {t.C2:R} {t.Reference:R}");
+                material++;
+            }
+            material = 0;
             foreach (var terms in Layers.Select(l => l.Relaxation).Prepend(Relaxation))
             {
                 if (terms.Length > 0)
