@@ -8,22 +8,17 @@ namespace FEMaster.Core
     /// </summary>
     internal static class NestedDissection
     {
-        public static int[] Order(Node[] nodes, TriangleElement[] elements)
+        public static int[] Order(Node[] nodes, int[] connectivity, int perElement)
         {
             int n = nodes.Length;
 
             // elements around each node
             var start = new int[n + 1];
-            foreach (var e in elements) { start[e.Node1]++; start[e.Node2]++; start[e.Node3]++; }
+            foreach (int node in connectivity) start[node + 1]++;
             for (int i = 0; i < n; i++) start[i + 1] += start[i];
-            var around = new TriangleElement[start[n]];
+            var around = new int[start[n]];
             var fill = (int[])start.Clone();
-            foreach (var e in elements)
-            {
-                around[fill[e.Node1 - 1]++] = e;
-                around[fill[e.Node2 - 1]++] = e;
-                around[fill[e.Node3 - 1]++] = e;
-            }
+            for (int i = 0; i < connectivity.Length; i++) around[fill[connectivity[i]]++] = i / perElement;
 
             var order = new int[n];
             for (int i = 0; i < n; i++) order[i] = i;
@@ -71,9 +66,9 @@ namespace FEMaster.Core
             {
                 for (int k = start[node]; k < start[node + 1]; k++)
                 {
-                    var e = around[k];
-                    if (side[e.Node1 - 1] == stamp || side[e.Node2 - 1] == stamp || side[e.Node3 - 1] == stamp)
-                        return true;
+                    int first = around[k] * perElement;
+                    for (int i = first; i < first + perElement; i++)
+                        if (side[connectivity[i]] == stamp) return true;
                 }
                 return false;
             }

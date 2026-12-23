@@ -41,6 +41,12 @@ namespace FEMaster.Form
         [Category("Section"), DisplayName("Problem type"), Description("Axisymmetric: X is the radius, Y the axis of revolution; forces are totals for the full ring.")]
         public ProblemTypes ProblemType { get => Model.ProblemType; set => Edit(m => m.ProblemType = value); }
 
+        [Category("Section"), DisplayName("Second wheel at"), Description("Axisymmetric only: distance to the center of an equal second wheel; 0 = one wheel. The results are then those in the vertical plane through both centers.")]
+        public double WheelSpacing { get => Model.WheelSpacing; set => Edit(m => m.WheelSpacing = value); }
+
+        [Category("Mesh"), DisplayName("Six-node elements"), Description("Stress varies linearly in each element instead of being constant: much more accurate on the same mesh, but slower to solve.")]
+        public bool QuadraticElements { get => Model.QuadraticElements; set => Edit(m => m.QuadraticElements = value); }
+
         [Category("Mesh"), DisplayName("Element size"), Description("Largest element size; 0 = automatic.")]
         public double MeshSize
         {
