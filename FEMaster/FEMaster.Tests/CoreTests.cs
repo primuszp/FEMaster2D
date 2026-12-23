@@ -1,0 +1,482 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FEMaster.Core;
+using Xunit;
+
+namespace FEMaster.Tests
+{
+    public class CoreTests
+    {
+        internal static (double, double)[] Rect(double x0, double y0, double x1, double y1)
+            => new[] { (x0, y0), (x1, y0), (x1, y1), (x0, y1) };
+
+        internal static (double, double)[] Circle(double x, double y, double r, int n = 32)
+            => Enumerable.Range(0, n).Select(i => (x + r * Math.Cos(i * 2 * Math.PI / n), y + r * Math.Sin(i * 2 * Math.PI / n))).ToArray();
+
+        internal static Model Meshed(double size, params (double, double)[][] contours)
+        {
+            var m = new Model { Contours = contours, MeshSize = size };
+            MeshGenerator.Generate(m);
+            return m;
+        }
+
+        private static List<int> NodesWhere(Model m, Func<Node, bool> match)
+            => Enumerable.Range(0, m.NodesNo).Where(i => match(m.Nodes[i])).ToList();
+
+        private static Model Sample(string name)
+            => Model.Load(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Samples", name + ".fem")), e => throw e);
+
+        private static double Area(Model m)
+            => m.Elements.Sum(e => CsTriangle.SignedDoubleArea(m.Nodes[e.Node1 - 1], m.Nodes[e.Node2 - 1], m.Nodes[e.Node3 - 1])) / 2;
+
+        // Largest displacement computed by the previous PCG solver.
+        [Theory]
+        [InlineData("coarse", 1.8643115912)]
+        [InlineData("smallrect", 5216.9523569668)]
+        [InlineData("btfemexample", 0.4954924282)]
+        [InlineData("rect", 0.0123258624014)]
+        [InlineData("plhole", 1.5972660366)]
+        [InlineData("notchedspecimen", 1.8922995128)]
+        public void SamplesGiveTheSameResultAsBefore(string name, double expected)
+        {
+            var m = Sample(name);
+            m.Analyse();
+            Assert.Equal(1, m.Deformations.Max(Math.Abs) / expected, 8);
+
+            // equilibrium: the reactions balance the loads
+            double scale = m.PointLoads.Sum(l => Math.Abs(l.Fx) + Math.Abs(l.Fy));
+            Assert.Equal(0, (m.Reactions.Where((_, i) => i % 2 == 0).Sum() + m.PointLoads.Sum(l => l.Fx)) / scale, 7);
+            Assert.Equal(0, (m.Reactions.Where((_, i) => i % 2 == 1).Sum() + m.PointLoads.Sum(l => l.Fy)) / scale, 7);
+        }
+
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress)]
+        [InlineData(ProblemTypes.PlaneStrain)]
+        public void UniformTensionIsExact(ProblemTypes type)
+        {
+            const double e = 1000, nu = 0.3, sigma = 7;
+            var m = Meshed(0.7, Rect(0, 0, 4, 2));
+            m.YoungModulus = e; m.PoissonRatio = nu; m.Thickness = 0.5; m.ProblemType = type;
+            m.SetSupport(NodesWhere(m, n => n.X == 0), true, false);
+            m.SetSupport(NodesWhere(m, n => n.X == 0 && n.Y == 0), true, true);
+            m.DistributeLoad(NodesWhere(m, n => n.X == 4), sigma * 2 * 0.5, 0);
+            m.Analyse();
+
+            double sz = type == ProblemTypes.PlaneStrain ? nu * sigma : 0;
+            Assert.Equal(sz, m.GetElementValue(ResultType.SigmaZ, 0), 9);
+            Assert.Equal((sz - nu * sigma) / e, m.GetElementValue(ResultType.EpsilonZ, 0), 12);
+            for (int i = 0; i < m.ElementsNo; i++)
+            {
+                Assert.Equal(sigma, m.GetElementValue(ResultType.SigmaX, i), 9);
+                Assert.Equal(0, m.GetElementValue(ResultType.SigmaY, i), 9);
+                Assert.Equal((sigma - nu * sz) / e, m.GetElementValue(ResultType.EpsilonX, i), 12);
+                Assert.Equal(Math.Sqrt(sigma * sigma - sigma * sz + sz * sz), m.GetElementValue(ResultType.VonMises, i), 9);
+            }
+        }
+
+        // Condition on edge i of the first outline
+        private static Condition On(int edge, ConditionKind kind, double x, double y = 0) => new Condition(kind, 0, edge, 1, x, y);
+
+        private static Model Ring(double size, double r0, double r1, double height, params Condition[] conditions)
+        {
+            var m = Meshed(size, Rect(r0, 0, r1, height));
+            m.ProblemType = ProblemTypes.Axisymmetric;
+            m.Conditions = conditions;
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0)] // solid shaft, touches the axis
+        [InlineData(3)] // tube
+        public void AxialTensionOfARoundBarIsExact(double r0)
+        {
+            const double sigma = 7, height = 8;
+            double force = sigma * Math.PI * (25 - r0 * r0);
+            var m = Ring(0.9, r0, 5, height, On(0, ConditionKind.Support, 0, 1), On(2, ConditionKind.Force, 0, force));
+            m.Analyse();
+            for (int i = 0; i < m.ElementsNo; i++)
+            {
+                Assert.Equal(sigma, m.GetElementValue(ResultType.SigmaY, i), 8);
+                Assert.Equal(0, m.GetElementValue(ResultType.SigmaX, i), 8);
+                Assert.Equal(0, m.GetElementValue(ResultType.SigmaZ, i), 8);
+            }
+            for (int i = 0; i < m.NodesNo; i++)
+            {
+                Assert.Equal(sigma / m.YoungModulus * m.Nodes[i].Y, m.GetDeformationY(i), 10);
+                Assert.Equal(-0.3 * sigma / m.YoungModulus * m.Nodes[i].X, m.GetDeformationX(i), 10);
+            }
+            Assert.Equal(-force, m.Reactions.Where((_, i) => i % 2 == 1).Sum(), 6);
+        }
+
+        [Fact]
+        public void ExternalPressureOnASolidCylinderIsExact()
+        {
+            var m = Ring(0.9, 0, 5, 4, On(0, ConditionKind.Support, 0, 1), On(1, ConditionKind.Pressure, 10));
+            m.Analyse();
+            for (int i = 0; i < m.ElementsNo; i++)
+            {
+                Assert.Equal(-10, m.GetElementValue(ResultType.SigmaX, i), 8);
+                Assert.Equal(-10, m.GetElementValue(ResultType.SigmaZ, i), 8);
+            }
+        }
+
+        [Fact]
+        public void ThickTubeUnderPressureConvergesToLame()
+        {
+            const double p = 100, a = 10, b = 20, nu = 0.3;
+            double Error(double size)
+            {
+                // long tube: both ends kept plane
+                var m = Ring(size, a, b, 4, On(0, ConditionKind.Support, 0, 1), On(2, ConditionKind.Support, 0, 1), On(3, ConditionKind.Pressure, p));
+                m.Analyse();
+                double k = p * a * a / (b * b - a * a);
+                double exact = (1 + nu) / m.YoungModulus * k * ((1 - 2 * nu) * a + b * b / a);
+                return Math.Abs(NodesWhere(m, n => n.X == a).Average(i => m.GetDeformationX(i)) / exact - 1);
+            }
+            double coarse = Error(2), fine = Error(0.5);
+            Assert.True(coarse < 0.02, $"{coarse}");
+            Assert.True(fine < coarse / 6, $"{coarse} -> {fine}");
+        }
+
+        [Fact]
+        public void AxisymmetricModelMustBeRightOfTheAxis()
+        {
+            var m = Ring(1, -1, 5, 4, On(0, ConditionKind.Support, 1, 1));
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+        }
+
+        [Fact]
+        public void EdgeConditionsSurviveRemeshingRefiningAndSaving()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10), Circle(5, 5, 2));
+            m.Conditions = new[]
+            {
+                On(3, ConditionKind.Support, 1, 1), On(1, ConditionKind.Force, 30, -100),
+                new Condition(ConditionKind.Pressure, 1, 0, 32, 5, 0), new Condition(ConditionKind.Force, 0, 2, 0, 0, 7)
+            };
+            void Check(Model model)
+            {
+                model.Analyse();
+                Assert.Equal(-30, model.Reactions.Where((_, i) => i % 2 == 0).Sum(), 6); // pressure in a hole balances itself
+                Assert.Equal(93, model.Reactions.Where((_, i) => i % 2 == 1).Sum(), 6);
+                Assert.All(NodesWhere(model, n => n.X == 0), i => Assert.Equal(0, model.GetDeformationX(i)));
+            }
+            Check(m);
+            Check(MeshRefiner.Refine(m));
+
+            var text = new StringWriter();
+            m.Write(text);
+            var copy = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal(m.Conditions, copy.Conditions);
+
+            m.MeshSize = 0.7;
+            MeshGenerator.Generate(m);
+            Check(m);
+
+            // a node pulled off a loaded edge must not lose its load silently
+            m.MoveNodes(NodesWhere(m, n => n.X == 10 && n.Y > 3 && n.Y < 7), 0.01, 0);
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+        }
+
+        [Fact]
+        public void RemovingAnOutlineKeepsTheConditionsOfTheOthers()
+        {
+            var editor = new ModelEditor();
+            var m = Meshed(2, Circle(3, 3, 1), Rect(0, 0, 10, 10));
+            m.Conditions = new[] { new Condition(ConditionKind.Pressure, 0, 0, 32, 5, 0), new Condition(ConditionKind.Support, 1, 0, 1, 1, 1) };
+            editor.Open(m);
+            editor.RemoveContour(0);
+            Assert.Equal(new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), Assert.Single(editor.Model.Conditions));
+            editor.Model.Analyse();
+        }
+
+        [Fact]
+        public void MeshOutlinesFollowTheBoundary()
+        {
+            var loops = Meshed(2, Rect(0, 0, 10, 10), Circle(5, 5, 2)).MeshOutlines();
+            Assert.Equal(2, loops.Count);
+            double area = loops.Sum(l => l.Select((p, i) => p.X * l[(i + 1) % l.Length].Y - l[(i + 1) % l.Length].X * p.Y).Sum()) / 2;
+            Assert.Equal(100 - 0.5 * 32 * 4 * Math.Sin(2 * Math.PI / 32), area, 6);
+        }
+
+        [Fact]
+        public void LayersInSeriesAreExact()
+        {
+            // no Poisson effect: every layer shortens by p h / E
+            var m = new Model { YoungModulus = 1000, PoissonRatio = 0, MeshSize = 1, Contours = new[] { Rect(0, 0, 4, 10) } };
+            m.Layers = new[] { new Layer(3, 50, 0, 0.5), new Layer(7, 200, 0) }; // any order
+            m.Conditions = new[] { On(0, ConditionKind.Support, 1, 1), On(2, ConditionKind.Pressure, 6) };
+            MeshGenerator.Generate(m);
+            void Check(Model model)
+            {
+                model.Analyse();
+                Assert.All(NodesWhere(model, n => n.Y == 10), i => Assert.Equal(-6 * (3.0 / 1000 + 4.0 / 200 + 3.0 / 50), model.GetDeformationY(i), 9));
+            }
+            Check(m);
+            Check(MeshRefiner.Refine(m));
+
+            var text = new StringWriter();
+            m.Write(text);
+            var copy = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal(m.Layers, copy.Layers);
+            Check(copy);
+
+            // the strain jumps between the layers and is not averaged across the border
+            var corners = m.GetCornerValues(ResultType.EpsilonY, out _, out _);
+            var expected = new[] { 1000.0, 200, 50 };
+            for (int i = 0; i < m.ElementsNo; i++)
+            {
+                var e = m.Elements[i];
+                double y = (m.Nodes[e.Node1 - 1].Y + m.Nodes[e.Node2 - 1].Y + m.Nodes[e.Node3 - 1].Y) / 3;
+                for (int k = 0; k < 3; k++) Assert.Equal(-6 / expected[m.LayerAt(y)], corners[i * 3 + k], 9);
+            }
+
+            m.Layers = new[] { new Layer(3, 50, 0), new Layer(3, 200, 0) };
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+        }
+
+        [Fact]
+        public void MeshFollowsTheLayersInAnyShape()
+        {
+            for (int seed = 0; seed < 40; seed++)
+            {
+                var random = new Random(seed);
+                var shape = Enumerable.Range(0, 9).Select(i =>
+                {
+                    double t = 2 * Math.PI * (i + 0.5 * random.NextDouble()) / 9, r = 40 + 60 * random.NextDouble();
+                    return (r * Math.Cos(t), r * Math.Sin(t));
+                }).ToArray();
+                // through the hole, through an outline point, and outside the shape
+                var tops = new[] { 1.5, shape[2].Item2, 500 };
+                var m = new Model { Contours = new[] { shape, Circle(0, 0, 10) }, Layers = tops.Select(t => new Layer(t, 1, 0)).ToArray() };
+                MeshGenerator.Generate(m);
+
+                Assert.Equal(1, Area(m) / Area(Meshed(0, m.Contours)), 6);
+                foreach (var e in m.Elements)
+                {
+                    var y = new[] { m.Nodes[e.Node1 - 1].Y, m.Nodes[e.Node2 - 1].Y, m.Nodes[e.Node3 - 1].Y };
+                    foreach (double top in tops) Assert.False(y.Min() < top && y.Max() > top, $"seed {seed}: element across {top}");
+                }
+            }
+        }
+
+        // Expected values: layered elastic theory (Hankel transform), bonded layers on a rigid base 3 m deep.
+        [Fact]
+        public void PavementAgreesWithLayeredElasticTheory()
+        {
+            var m = Sample("pavement");
+            m.Analyse();
+            Assert.Equal(-0.7 * Math.PI * 150 * 150, -m.Reactions.Where((_, i) => i % 2 == 1).Sum(), 3);
+
+            double Near(Func<Node, bool> match, Func<int, double> value) => NodesWhere(m, match).Average(value);
+            double deflection = -Near(n => n.X == 0 && n.Y == 0, i => m.GetDeformationY(i));
+            double strain = Near(n => n.Y == -150 && n.X > 10 && n.X < 31, i => m.GetDeformationX(i) / m.Nodes[i].X);
+            Assert.InRange(deflection / 0.4682, 0.97, 1.03);
+            Assert.InRange(strain / 184.3e-6, 0.97, 1.03);
+        }
+
+        [Fact]
+        public void ClockwiseElementsAreSolvedToo()
+        {
+            var m = Sample("coarse");
+            m.Elements = m.Elements.Select(e => new TriangleElement(e.ElementNo, e.Node1, e.Node3, e.Node2)).ToArray();
+            m.Analyse();
+            Assert.Equal(1.8643115912, m.Deformations.Max(Math.Abs), 8);
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(1, 0)]
+        [InlineData(1, 2)]
+        public void MechanismIsReported(int supportedNodes, int refinements)
+        {
+            var m = Sample("smallrect");
+            m.Supports = Array.Empty<Support>();
+            m.SetSupport(Enumerable.Range(0, supportedNodes).ToList(), true, true); // can still rotate
+            for (int i = 0; i < refinements; i++) m = MeshRefiner.Refine(m);
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+            Assert.False(m.HasResults);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(3)]
+        [InlineData(0.9)]
+        public void MeshFillsTheShapeWithGoodTriangles(double size)
+        {
+            var hole = Circle(50, 25, 10);
+            var m = Meshed(size, Rect(0, 0, 100, 50), hole);
+            double holeArea = 0.5 * 32 * 100 * Math.Sin(2 * Math.PI / 32);
+            Assert.Equal(5000 - holeArea, Area(m), 6);
+
+            foreach (var e in m.Elements)
+            {
+                var p = new[] { m.Nodes[e.Node1 - 1], m.Nodes[e.Node2 - 1], m.Nodes[e.Node3 - 1] };
+                for (int i = 0; i < 3; i++)
+                {
+                    var a = p[i]; var b = p[(i + 1) % 3]; var c = p[(i + 2) % 3];
+                    double angle = Math.Atan2(CsTriangle.SignedDoubleArea(a, b, c),
+                        (b.X - a.X) * (c.X - a.X) + (b.Y - a.Y) * (c.Y - a.Y)) * 180 / Math.PI;
+                    Assert.True(angle > 20, $"angle {angle}");
+                }
+            }
+        }
+
+        [Fact]
+        public void RandomShapesAreMeshedCompletely()
+        {
+            for (int seed = 0; seed < 150; seed++)
+            {
+                var random = new Random(seed);
+                int n = random.Next(3, 14);
+                double offset = seed % 3 == 0 ? 1e4 : 0;
+                // star-shaped, so it never crosses itself; may have very sharp corners
+                var shape = Enumerable.Range(0, n).Select(i =>
+                {
+                    double t = 2 * Math.PI * (i + 0.6 * random.NextDouble()) / n, r = 10 + 90 * random.NextDouble();
+                    return (offset + r * Math.Cos(t), offset + r * Math.Sin(t));
+                }).ToArray();
+                double area = Math.Abs(shape.Select((p, i) =>
+                {
+                    var q = shape[(i + 1) % n];
+                    return (p.Item1 - offset) * (q.Item2 - offset) - (q.Item1 - offset) * (p.Item2 - offset);
+                }).Sum()) / 2;
+
+                var m = Meshed(0, shape);
+                Assert.True(Math.Abs(Area(m) / area - 1) < 1e-6, $"seed {seed}: {Area(m)} instead of {area}");
+                Assert.True(m.ElementsNo < 20000, $"seed {seed}: {m.ElementsNo} elements");
+            }
+        }
+
+        [Fact]
+        public void BadOutlinesAreRejected()
+        {
+            Assert.Throws<InvalidOperationException>(() => Meshed(1, new[] { (0.0, 0.0), (10, 10), (10, 0), (0, 10) }));
+            Assert.Throws<InvalidOperationException>(() => Meshed(1, Rect(0, 0, 10, 10), Rect(5, 5, 15, 15)));
+            Assert.Throws<InvalidOperationException>(() => Meshed(1, new[] { (0.0, 0.0), (10, 0), (5, 0) }));
+            Assert.Throws<InvalidOperationException>(() => Meshed(1e-6, Rect(0, 0, 10, 10)));
+        }
+
+        [Fact]
+        public void RemeshingKeepsSupportsAndLoads()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10));
+            m.SetSupport(NodesWhere(m, n => n.X == 0), true, true);
+            m.DistributeLoad(NodesWhere(m, n => n.X == 10), 0, -100);
+
+            foreach (double size in new[] { 0.5, 3 })
+            {
+                m.MeshSize = size;
+                MeshGenerator.Generate(m);
+                Assert.Equal(NodesWhere(m, n => n.X == 0), m.Supports.Select(s => s.NodeNo - 1).OrderBy(i => i));
+                Assert.Equal(-100, m.PointLoads.Sum(l => l.Fy), 9);
+                Assert.All(m.PointLoads, l => Assert.Equal(10, m.Nodes[l.NodeNo - 1].X));
+            }
+        }
+
+        [Fact]
+        public void SupportsAndLoadsFollowAMovedEdge()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10));
+            m.SetSupport(NodesWhere(m, n => n.X == 0), true, true);
+            m.DistributeLoad(NodesWhere(m, n => n.X == 10), 0, -100);
+            MeshGenerator.Generate(m, new[] { new[] { (-6.0, 0.0), (10, 0), (18, 10), (0, 10) } });
+
+            bool OnLeft(Node n) => Math.Abs(n.X + 6 - 0.6 * n.Y) < 1e-9;
+            Assert.Equal(NodesWhere(m, OnLeft), m.Supports.Select(s => s.NodeNo - 1).OrderBy(i => i));
+            Assert.All(m.PointLoads, l => Assert.Equal(10 + 0.8 * m.Nodes[l.NodeNo - 1].Y, m.Nodes[l.NodeNo - 1].X, 9));
+            Assert.Equal(-100, m.PointLoads.Sum(l => l.Fy), 9);
+        }
+
+        [Fact]
+        public void RefiningKeepsAnEdgeSupported()
+        {
+            var m = Meshed(5, Rect(0, 0, 10, 10));
+            m.SetSupport(NodesWhere(m, n => n.X == 0), true, false);
+            m = MeshRefiner.Refine(m);
+            Assert.Equal(NodesWhere(m, n => n.X == 0), m.Supports.Select(s => s.NodeNo - 1).OrderBy(i => i));
+            Assert.All(m.Supports, s => Assert.Equal((1, 0), (s.RestraintX, s.RestraintY)));
+        }
+
+        [Fact]
+        public void SavedModelLoadsBackIdentically()
+        {
+            var m = Meshed(3, Rect(0, 0, 10, 10), Circle(5, 5, 1.0 / 3));
+            m.ProblemType = ProblemTypes.PlaneStrain;
+            m.Thickness = 1e-17;
+            m.SetSupport(new[] { 0, 1 }, true, false);
+            m.SetLoad(new[] { 2 }, 0.1, -1e-20);
+
+            string path = Path.GetTempFileName();
+            try
+            {
+                m.Save(path);
+                var copy = Model.Load(File.OpenRead(path), e => throw e);
+                var a = new StringWriter(); m.Write(a);
+                var b = new StringWriter(); copy.Write(b);
+                Assert.Equal(a.ToString(), b.ToString());
+                Assert.Equal(m.Contours, copy.Contours);
+                Assert.True(copy.IsMeshGenerated);
+                Assert.Equal(ProblemTypes.PlaneStrain, copy.ProblemType);
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Theory]
+        [InlineData("3,1,0,0,1,0.3,1\n1,0,0\n2,1,0\n3,0,1\n1,1,2,9")]   // unknown node
+        [InlineData("3,1,0,0,1,0.3,1\n1,0,0\n2,1,0\n3,0,x\n1,1,2,3")]   // not a number
+        [InlineData("3,1,0,0,1,0.3,1\n1,0,0\n2,1,0")]                   // cut short
+        [InlineData("")]
+        public void BrokenFileGivesOneError(string text)
+        {
+            int errors = 0;
+            Assert.Null(Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)), e => errors++));
+            Assert.Equal(1, errors);
+        }
+
+        [Fact]
+        public void EditingOneDirectionKeepsTheOther()
+        {
+            var m = Sample("coarse"); // node 1 fixed in X and Y, node 4 in X only
+            m.SetSupport(new[] { 0, 3 }, false, null);
+            Assert.Equal((1, 0, 1), (m.Supports.Single().NodeNo, m.Supports.Single().RestraintX, m.Supports.Single().RestraintY));
+            m.SetLoad(new[] { 7 }, 5, null);
+            Assert.Equal((8, 5.0, -10000.0), (m.PointLoads.Single().NodeNo, m.PointLoads.Single().Fx, m.PointLoads.Single().Fy));
+        }
+
+        [Fact]
+        public void UndoRestoresModelAndResults()
+        {
+            var editor = new ModelEditor();
+            editor.Open(Sample("coarse"));
+            editor.Model.Analyse();
+            var before = editor.Model;
+
+            editor.Apply(m => m.DeleteNodes(new HashSet<int> { 7 }));
+            Assert.Equal((7, 4, 0), (editor.Model.NodesNo, editor.Model.ElementsNo, editor.Model.LoadsNo));
+            Assert.False(editor.Model.HasResults);
+            Assert.True(editor.IsDirty);
+
+            editor.Undo();
+            Assert.Same(before, editor.Model);
+            Assert.Equal(8, editor.Model.NodesNo);
+            Assert.True(editor.Model.HasResults);
+            Assert.False(editor.IsDirty);
+
+            editor.Redo();
+            Assert.Equal(7, editor.Model.NodesNo);
+        }
+
+        [Fact]
+        public void RejectedEditLeavesTheModelAlone()
+        {
+            var editor = new ModelEditor();
+            editor.Open(Sample("coarse"));
+            Assert.Throws<InvalidOperationException>(() => editor.Apply(m => m.MoveNodes(new[] { 0 }, 500, 500)));
+            Assert.False(editor.IsDirty);
+            Assert.Equal(0, editor.Model.Nodes[0].X);
+        }
+    }
+}

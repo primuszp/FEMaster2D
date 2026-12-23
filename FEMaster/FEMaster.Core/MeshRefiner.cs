@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace FEMaster.Core
 {
@@ -46,21 +47,28 @@ namespace FEMaster.Core
                 elems.Add(new TriangleElement(nextElemNo++, mab, mbc, mca));
             }
 
-            var result = new Model
+            var result = source.Snapshot(); // loads stay on the original nodes
+            result.ClearResults();
+            result.Nodes = nodes.ToArray();
+            if (source.IsMeshGenerated) result.MeshSize = MeshGenerator.ElementSize(source) / 2;
+            if (source.IsMeshGenerated) result.Layers = source.Layers.Select(l => l with { MeshSize = l.MeshSize / 2 }).ToArray();
+            result.Elements = elems.ToArray();
+
+            // A supported boundary edge stays supported along its whole length.
+            var restraint = new Dictionary<int, (int X, int Y)>();
+            foreach (var s in source.Supports)
             {
-                NodesNo        = nodes.Count,
-                ElementsNo     = elems.Count,
-                LoadsNo        = source.LoadsNo,
-                SupportsNo     = source.SupportsNo,
-                YoungModulus   = source.YoungModulus,
-                PoissonRatio   = source.PoissonRatio,
-                Thickness      = source.Thickness,
-                BcMethod       = source.BcMethod,
-                Nodes          = nodes.ToArray(),
-                Elements       = elems.ToArray(),
-                PointLoads     = source.PointLoads,   // loads stay on original nodes
-                Supports       = source.Supports       // supports stay on original nodes
-            };
+                restraint.TryGetValue(s.NodeNo, out var r);
+                restraint[s.NodeNo] = (r.X | s.RestraintX, r.Y | s.RestraintY);
+            }
+            var supports = new List<Support>(source.Supports);
+            foreach (var (i, j, _) in source.BoundaryEdges())
+            {
+                if (!restraint.TryGetValue(i + 1, out var p) || !restraint.TryGetValue(j + 1, out var q)) continue;
+                if ((p.X & q.X) == 1 || (p.Y & q.Y) == 1)
+                    supports.Add(new Support(supports.Count + 1, edgeMid[EdgeKey(i + 1, j + 1)], p.X & q.X, p.Y & q.Y));
+            }
+            result.Supports = supports.ToArray();
 
             return result;
         }

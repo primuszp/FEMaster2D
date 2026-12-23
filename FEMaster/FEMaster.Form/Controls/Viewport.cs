@@ -45,7 +45,7 @@ namespace FEMaster.Form.Controls
         {
             InitializeComponent();
             Cursor = Cursors.Cross;
-            BackColor = Color.FromArgb(40, 40, 35);
+            BackColor = Theme.Canvas;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         }
 

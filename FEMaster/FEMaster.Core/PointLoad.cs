@@ -2,11 +2,11 @@
 {
     public class PointLoad
     {
-        public int LoadNo { get; set; }
-        public int NodeNo { get; set; }
+        public int LoadNo { get; }
+        public int NodeNo { get; }
 
-        public double Fx { get; set; }
-        public double Fy { get; set; }
+        public double Fx { get; }
+        public double Fy { get; }
 
         public PointLoad(int ln, int nn, double fx, double fy)
         {

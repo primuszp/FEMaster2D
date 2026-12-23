@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace FEMaster.Core
+{
+    // Supports and loads given on outlines, and their translation to mesh nodes.
+    public partial class Model
+    {
+        /// <summary>Supports and loads attached to <see cref="Contours"/>.</summary>
+        public Condition[] Conditions { get; set; } = Array.Empty<Condition>();
+
+        /// <summary>Adds a condition in place of the same kind on the same target; an empty one only removes.</summary>
+        public void SetCondition(Condition condition)
+        {
+            Conditions = Conditions.Where(c => !condition.Replaces(c))
+                .Concat(condition.IsEmpty ? Array.Empty<Condition>() : new[] { condition }).ToArray();
+        }
+
+        /// <summary>Boundary loops of the mesh, with the material on the left.</summary>
+        public List<(double X, double Y)[]> MeshOutlines()
+        {
+            var next = new Dictionary<int, Stack<int>>();
+            foreach (var (a, b, apex) in BoundaryEdges())
+            {
+                bool left = CsTriangle.SignedDoubleArea(Nodes[a], Nodes[b], Nodes[apex]) > 0;
+                var (from, to) = left ? (a, b) : (b, a);
+                if (!next.TryGetValue(from, out var targets)) next[from] = targets = new Stack<int>();
+                targets.Push(to);
+            }
+
+            var loops = new List<(double X, double Y)[]>();
+            foreach (int start in next.Keys)
+            {
+                while (next[start].Count > 0)
+                {
+                    var loop = new List<(double X, double Y)>();
+                    int node = start;
+                    while (next.TryGetValue(node, out var targets) && targets.Count > 0)
+                    {
+                        loop.Add((Nodes[node].X, Nodes[node].Y));
+                        node = targets.Pop();
+                    }
+                    if (loop.Count > 2) loops.Add(loop.ToArray());
+                }
+            }
+            return loops;
+        }
+
+        /// <summary>Mesh nodes on the given edges of an outline, or on its point if count is 0.</summary>
+        public HashSet<int> NodesOn((double X, double Y)[] outline, int first, int count)
+            => NodesOn(outline, first, count, BoundaryEdges());
+
+        private HashSet<int> NodesOn((double X, double Y)[] outline, int first, int count, List<(int A, int B, int Apex)> boundary)
+        {
+            if (count > 0) return EdgesOn(outline, first, count, boundary).SelectMany(e => new[] { e.A, e.B }).ToHashSet();
+
+            int node = Array.FindIndex(Nodes, n => n.X == outline[first].X && n.Y == outline[first].Y);
+            return node >= 0 ? new HashSet<int> { node } : throw MeshDiffers();
+        }
+
+        private List<(int A, int B, int Apex)> EdgesOn(
+            (double X, double Y)[] outline, int first, int count, List<(int A, int B, int Apex)> boundary)
+        {
+            var found = new List<(int A, int B, int Apex)>();
+            for (int i = first; i < first + count; i++)
+            {
+                var p = outline[i % outline.Length];
+                var q = outline[(i + 1) % outline.Length];
+                Node a = new Node(0, p.X, p.Y), b = new Node(0, q.X, q.Y);
+                double covered = 0;
+                foreach (var e in boundary)
+                {
+                    if (!Nodes[e.A].IsBetween(a, b) || !Nodes[e.B].IsBetween(a, b)) continue;
+                    found.Add(e);
+                    covered += Distance(e.A, e.B);
+                }
+                // A node dragged off the edge would silently lose its support or load.
+                if (covered < 0.999 * Math.Sqrt((p.X - q.X) * (p.X - q.X) + (p.Y - q.Y) * (p.Y - q.Y))) throw MeshDiffers();
+            }
+            return found;
+        }
+
+        private static InvalidOperationException MeshDiffers() => new InvalidOperationException(
+            "The mesh does not follow an outline that has a support or load. Generate the mesh again.");
+
+        /// <summary>Nodal forces that are equivalent to a load on an outline.</summary>
+        public Dictionary<int, (double Fx, double Fy)> ForcesOn(
+            (double X, double Y)[] outline, int first, int count, ConditionKind kind, double x, double y)
+            => ForcesOn(outline, first, count, kind, x, y, BoundaryEdges());
+
+        private Dictionary<int, (double Fx, double Fy)> ForcesOn((double X, double Y)[] outline, int first, int count,
+            ConditionKind kind, double x, double y, List<(int A, int B, int Apex)> boundary)
+        {
+            if (count == 0) return NodesOn(outline, first, count, boundary).ToDictionary(n => n, n => (x, y));
+
+            var edges = EdgesOn(outline, first, count, boundary);
+            var forces = new Dictionary<int, (double Fx, double Fy)>();
+            double area = edges.Sum(e => { var (a, b) = EdgeShares(e.A, e.B); return a + b; });
+            if (area == 0) throw new InvalidOperationException("A load cannot act on the axis of revolution.");
+
+            foreach (var e in edges)
+            {
+                var (shareA, shareB) = EdgeShares(e.A, e.B);
+                double fx = x / area, fy = y / area; // traction
+                if (kind == ConditionKind.Pressure)
+                {
+                    Node a = Nodes[e.A], b = Nodes[e.B];
+                    double inward = Math.Sign(CsTriangle.SignedDoubleArea(a, b, Nodes[e.Apex])) / Distance(e.A, e.B);
+                    fx = -x * (b.Y - a.Y) * inward;
+                    fy = x * (b.X - a.X) * inward;
+                }
+                Add(e.A, fx * shareA, fy * shareA);
+                Add(e.B, fx * shareB, fy * shareB);
+            }
+            return forces;
+
+            void Add(int node, double fx, double fy)
+            {
+                forces.TryGetValue(node, out var f);
+                forces[node] = (f.Fx + fx, f.Fy + fy);
+            }
+        }
+
+        // Surface area that each end of a boundary edge carries under a uniform traction.
+        private (double A, double B) EdgeShares(int a, int b)
+        {
+            double length = Distance(a, b);
+            if (ProblemType != ProblemTypes.Axisymmetric) return (length * Thickness / 2, length * Thickness / 2);
+            double ra = Nodes[a].X, rb = Nodes[b].X;
+            return (Math.PI * length * (2 * ra + rb) / 3, Math.PI * length * (ra + 2 * rb) / 3);
+        }
+
+        private void ApplyConditions(bool[] isFixed, double[] loads)
+        {
+            if (Conditions.Length == 0) return;
+
+            var boundary = BoundaryEdges();
+            foreach (var c in Conditions)
+            {
+                var outline = Contours[c.Contour];
+                if (c.Kind == ConditionKind.Support)
+                {
+                    foreach (int n in NodesOn(outline, c.First, c.Count, boundary))
+                    {
+                        if (c.X != 0) isFixed[n * 2] = true;
+                        if (c.Y != 0) isFixed[n * 2 + 1] = true;
+                    }
+                    continue;
+                }
+                foreach (var f in ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y, boundary))
+                {
+                    loads[f.Key * 2] += f.Value.Fx;
+                    loads[f.Key * 2 + 1] += f.Value.Fy;
+                }
+            }
+        }
+
+        private static Condition ReadCondition(string[] parts, List<(double, double)[]> contours)
+        {
+            var c = new Condition(Enum.Parse<ConditionKind>(parts[1], true),
+                Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6]));
+            if (c.Contour >= contours.Count || c.First >= contours[c.Contour].Length || c.Count > contours[c.Contour].Length
+                || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind == ConditionKind.Pressure))
+                throw new InvalidDataException("A support or load refers to an outline that does not exist.");
+            return c;
+        }
+    }
+}
