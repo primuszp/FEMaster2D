@@ -31,6 +31,10 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Direct solver for static linear analysis, plane stress, plane strain or axisymmetric (solids of revolution)
   - Six-node elements at the switch of a property: much more accurate stresses on the same mesh
   - A second equal wheel beside the first one on layered ground, by adding up the axisymmetric solution
+  - Viscoelastic materials (generalized Maxwell model, Prony series) for the project and for each layer, in every problem type:
+    creep under load and recovery after it, with a slider for the time
+  - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
+    material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 
@@ -58,6 +62,11 @@ going on to infinity; 0.7 MPa on a circle of 150 mm radius; layers fully bonded.
 The same pavement under two wheels, 360 mm apart, horizontal strain across the axle in the plane of the wheels:
 
 ![Two wheels](assets/two-wheels.png)
+
+A pavement with viscoelastic asphalt (`Samples/pavement-viscoelastic.fem`), radial stress just after a load of one second was taken off.
+The relaxation terms of the sample are made up; use measured ones for real asphalt:
+
+![Viscoelastic pavement](assets/viscoelastic.png)
 
 ## Architecture
 
@@ -113,12 +122,18 @@ In plane problems a load that is not balanced has no finite displacement in an i
 
 **Layers:** open *Layers* in the panel on the right. Each layer runs from its *Top* (y) down to the next one; the project material fills what is above.
 
+**Viscoelastic materials:** Young's modulus is the stiffness at the instant of loading. Each *Relaxation* term is a share of it that fades
+away as `exp(-t / relaxation time)`: `E(t) = E * (1 - sum of shares + sum of share * exp(-t / time))`. The shares must stay below 1 in total,
+so a pure fluid is not possible; Poisson's ratio is constant. Set the *Analysis time*, and the *Load duration* if the load is taken off again.
+All loads act together. The slider below the drawing picks the time of every result shown, the report and the pavement life included.
+
 The right mouse button pans, the wheel zooms, Esc returns to selection and Del deletes it.
 
 ## File Format
 
 `.fem` files are comma separated text; `%` starts a comment. The optional 8th header value is the problem type: 0 plane stress, 1 plane strain, 2 axisymmetric.
-Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`. Other readers
+Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
+viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down) and `%!time`. Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 
 ## Technical Background

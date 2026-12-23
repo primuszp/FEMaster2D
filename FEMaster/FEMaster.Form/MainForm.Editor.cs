@@ -21,6 +21,9 @@ namespace FEMaster.Form
         private ToolStrip toolBar;
         private readonly List<(ToolStripItem Item, Func<int, Bitmap> Draw)> icons = new List<(ToolStripItem, Func<int, Bitmap>)>();
         private ListBox conditionList;
+        private Panel timeBar;
+        private TrackBar timeSlider;
+        private Label timeLabel;
         private ToolStripItem undoItem, redoItem, meshItem;
         private string fileName;
         private bool isAnalysing;
@@ -77,6 +80,7 @@ namespace FEMaster.Form
             // Docking runs from the last control to the first: bars, then the panel, then the viewport.
             Controls.SetChildIndex(viewport, 0);
             Controls.SetChildIndex(side, 1);
+            BuildTimeBar();
 
             viewport.KeyDown += OnViewportKeyDown;
             viewport.MouseMove += (s, e) =>
@@ -95,6 +99,36 @@ namespace FEMaster.Form
             SetMode(EditMode.Select);
             OnSelectionChanged();
             UpdateUi();
+        }
+
+        // Below the drawing, only while there are results at several times.
+        private void BuildTimeBar()
+        {
+            timeSlider = new TrackBar { Dock = DockStyle.Fill, TickStyle = TickStyle.None, LargeChange = 5, BackColor = Theme.Bar, AccessibleName = "Time of the shown results" };
+            timeLabel = new Label { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(330), TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Text };
+            timeBar = new Panel { Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(32), BackColor = Theme.Bar, Visible = false };
+            timeBar.Controls.Add(timeSlider);
+            timeBar.Controls.Add(timeLabel);
+            timeSlider.Scroll += (s, e) => // the user only, not a change of the range
+            {
+                if (timeSlider.Value == model.CurrentStep || timeSlider.Value >= model.TimeSteps.Length) return;
+                model.ShowTimeStep(timeSlider.Value);
+                UpdateTime();
+                OnSelectionChanged(); // both show results too
+                scene.Invalidate();
+            };
+            Controls.Add(timeBar);
+            Controls.SetChildIndex(timeBar, 1);
+        }
+
+        private void UpdateTime()
+        {
+            bool hasTime = timeBar.Visible = model.TimeSteps.Length > 1;
+            if (!hasTime) return;
+            timeSlider.Maximum = model.TimeSteps.Length - 1;
+            timeSlider.Value = model.CurrentStep;
+            var step = model.TimeSteps[model.CurrentStep];
+            timeLabel.Text = $"t = {step.Time:G4}   {(step.IsLoaded ? "loaded" : "unloaded")}   largest displacement {step.LargestDisplacement:G4}";
         }
 
         private readonly ToolStripStatusLabel coordinateLabel = new ToolStripStatusLabel();
@@ -386,6 +420,7 @@ namespace FEMaster.Form
             refineMeshMenuItem.Enabled = model.ElementsNo > 0;
             analyseMenuItem.Enabled = model.ElementsNo > 0 && !isAnalysing;
             showReportMenuItem.Enabled = model.HasResults;
+            UpdateTime();
             UpdateNames();
             int selected = conditionList.SelectedIndex;
             conditionList.Items.Clear();

@@ -96,6 +96,7 @@ namespace FEMaster.Form
             {
                 SetAnalysisRunning(false);
                 UpdateUi();
+                propertyGrid.Refresh(); // shows results too
                 scene.Invalidate();
                 statusLabel.Text = message;
             }
@@ -104,6 +105,7 @@ namespace FEMaster.Form
         private void SetAnalysisRunning(bool running)
         {
             isAnalysing                        = running;
+            timeSlider.Enabled                 = !running;
             analyseMenuItem.Enabled            = !running;
             progressBar.Visible                = running;
             progressBar.MarqueeAnimationSpeed  = running ? 30 : 0;
