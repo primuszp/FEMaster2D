@@ -31,6 +31,8 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Direct solver for static linear analysis, plane stress, plane strain or axisymmetric (solids of revolution)
   - Six-node elements at the switch of a property: much more accurate stresses on the same mesh
   - A second equal wheel beside the first one on layered ground, by adding up the axisymmetric solution
+  - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
+    material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 

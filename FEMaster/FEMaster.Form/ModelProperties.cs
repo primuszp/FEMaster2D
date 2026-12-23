@@ -44,6 +44,42 @@ namespace FEMaster.Form
         [Category("Section"), DisplayName("Second wheel at"), Description("Axisymmetric only: distance to the center of an equal second wheel; 0 = one wheel. The results are then those in the vertical plane through both centers.")]
         public double WheelSpacing { get => Model.WheelSpacing; set => Edit(m => m.WheelSpacing = value); }
 
+        private const string Law = "Allowed load repetitions N = k1 * strain^(-k2), with the strain as a plain number: 200 microstrain = 0.0002. 0 = not used. ";
+
+        private void EditFatigue(Action<Model> edit) => editor.Apply(m => { edit(m); m.ValidateMaterial(); }, keepResults: true);
+
+        [Category("Pavement life"), DisplayName("Asphalt k1"), Description(Law + "The asphalt is the project material.")]
+        public double AsphaltK1 { get => Model.AsphaltFatigue.K1; set => EditFatigue(m => m.AsphaltFatigue = m.AsphaltFatigue with { K1 = value }); }
+
+        [Category("Pavement life"), DisplayName("Asphalt k2"), Description(Law + "The asphalt is the project material.")]
+        public double AsphaltK2 { get => Model.AsphaltFatigue.K2; set => EditFatigue(m => m.AsphaltFatigue = m.AsphaltFatigue with { K2 = value }); }
+
+        [Category("Pavement life"), DisplayName("Subgrade k1"), Description(Law + "The subgrade is the lowest layer.")]
+        public double SubgradeK1 { get => Model.SubgradeFatigue.K1; set => EditFatigue(m => m.SubgradeFatigue = m.SubgradeFatigue with { K1 = value }); }
+
+        [Category("Pavement life"), DisplayName("Subgrade k2"), Description(Law + "The subgrade is the lowest layer.")]
+        public double SubgradeK2 { get => Model.SubgradeFatigue.K2; set => EditFatigue(m => m.SubgradeFatigue = m.SubgradeFatigue with { K2 = value }); }
+
+        [Category("Pavement life"), DisplayName("Asphalt strain"), Description("Largest horizontal tension at the bottom of the asphalt, in microstrain, and its place.")]
+        public string AsphaltStrain => Describe(Model.AsphaltStrain);
+
+        [Category("Pavement life"), DisplayName("Subgrade strain"), Description("Largest vertical compression at the top of the subgrade, in microstrain, and its place.")]
+        public string SubgradeStrain => Describe(Model.SubgradeStrain);
+
+        [Category("Pavement life"), DisplayName("Asphalt N"), Description("Load repetitions until the asphalt cracks.")]
+        public string AsphaltLife => Describe(Model.AsphaltFatigue, Model.AsphaltStrain);
+
+        [Category("Pavement life"), DisplayName("Subgrade N"), Description("Load repetitions until the subgrade deforms too much.")]
+        public string SubgradeLife => Describe(Model.SubgradeFatigue, Model.SubgradeStrain);
+
+        private string Describe((double Strain, double X)? s)
+            => s is { } v ? $"{v.Strain * 1e6:F1} at {v.X:G5}" : Model.Layers.Length == 0 ? "needs layers" : "run the analysis";
+
+        private string Describe(FatigueLaw law, (double Strain, double X)? s)
+            => !law.IsSet ? "needs k1 and k2" : s is { } v ? Describe(law.Repetitions(v.Strain)) : Describe(s);
+
+        private static string Describe(double repetitions) => double.IsInfinity(repetitions) ? "unlimited" : repetitions.ToString("G4");
+
         [Category("Mesh"), DisplayName("Six-node elements"), Description("Stress varies linearly in each element instead of being constant: much more accurate on the same mesh, but slower to solve.")]
         public bool QuadraticElements { get => Model.QuadraticElements; set => Edit(m => m.QuadraticElements = value); }
 
