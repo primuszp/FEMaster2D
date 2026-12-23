@@ -23,6 +23,7 @@ namespace FEMaster.Form
         public static readonly Color Outline = Color.FromArgb(150, 205, 255);
         public static readonly Color Support = Color.FromArgb(94, 224, 160);
         public static readonly Color Load = Color.FromArgb(255, 96, 88);
+        public static readonly Color Heat = Color.FromArgb(255, 170, 60);
         public static readonly Color Highlight = Color.FromArgb(255, 200, 60);
 
         [DllImport("dwmapi.dll")]

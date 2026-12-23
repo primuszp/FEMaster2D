@@ -21,7 +21,8 @@ namespace FEMaster.Form.Drawing
         FixY,
         Force,
         Pressure,
-        Infinite
+        Infinite,
+        Temperature
     }
 
     /// <summary>

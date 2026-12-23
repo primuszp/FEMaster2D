@@ -39,6 +39,12 @@ and remove the slow assembly, solver and drawing code.
 - `TimeSteps` holds the results of every step, `ShowTimeStep` picks the one all other code sees.
 - Checked against closed formulas and layered elastic theory with the correspondence principle.
 
-**Non-goals:** curved elements, DXF import, temperature shift, load histories other than on/off.
+**Fifth step: temperature, coupled one way**
+- `Model.Heat.cs`: conduction on the three-node mesh, lumped capacity, SDIRK2 in time with the steps of the mechanical solver.
+- `Thermal` of the project material and of each `Layer`: conductivity, capacity, expansion, WLF constants.
+- The relaxation speed now differs from place to place, so the memory is kept per element. Free strains are remembered like displacements.
+- Checked against Timoshenko's hot tube, layers in series, the series solution of a slab, and an integral over time for its stress.
+
+**Non-goals:** curved elements, DXF import, load histories other than on/off, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.

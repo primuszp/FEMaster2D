@@ -33,6 +33,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - A second equal wheel beside the first one on layered ground, by adding up the axisymmetric solution
   - Viscoelastic materials (generalized Maxwell model, Prony series) for the project and for each layer, in every problem type:
     creep under load and recovery after it, with a slider for the time
+  - Temperature: steady or transient heat conduction, thermal expansion, and faster relaxation of warm viscoelastic material
   - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
     material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
   - Automatic handling of boundary conditions and support reactions
@@ -67,6 +68,10 @@ A pavement with viscoelastic asphalt (`Samples/pavement-viscoelastic.fem`), radi
 The relaxation terms of the sample are made up; use measured ones for real asphalt:
 
 ![Viscoelastic pavement](assets/viscoelastic.png)
+
+Temperature in the same pavement six hours after the surface went from 15 to 45 degrees:
+
+![Temperature](assets/temperature.png)
 
 ## Architecture
 
@@ -127,13 +132,24 @@ away as `exp(-t / relaxation time)`: `E(t) = E * (1 - sum of shares + sum of sha
 so a pure fluid is not possible; Poisson's ratio is constant. Set the *Analysis time*, and the *Load duration* if the load is taken off again.
 All loads act together. The slider below the drawing picks the time of every result shown, the report and the pavement life included.
 
+**Temperature:** set *At the start* for the whole body, and click edges with the **Temp.** tool to give them another temperature; heat does not pass
+through the other edges. The temperature is computed first and then acts on the stresses (not the other way round):
+- *Expansion* strains the material where it is not at the starting temperature. These strains are part of all results, also of those for the pavement life;
+  leave it 0 to see the wheel load alone.
+- *WLF C1, C2, Tref* multiply the relaxation times by `10^(-C1 (T - Tref) / (C2 + T - Tref))`. This changes viscoelastic materials only.
+
+With a *Heat capacity* of 0 the temperature is steady from the start. Otherwise the body warms up during the *Analysis time*, while the load acts
+from the start as well. Only the ratio of conductivity to heat capacity per volume counts for the speed, for example in mm2/s.
+A second wheel allows temperatures on level edges only, and no expansion.
+
 The right mouse button pans, the wheel zooms, Esc returns to selection and Del deletes it.
 
 ## File Format
 
 `.fem` files are comma separated text; `%` starts a comment. The optional 8th header value is the problem type: 0 plane stress, 1 plane strain, 2 axisymmetric.
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
-viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down) and `%!time`. Other readers
+viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down) and `%!time`,
+thermal data in `%!thermal` (numbered in the same way) and `%!temperature`. Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 
 ## Technical Background

@@ -32,7 +32,28 @@ namespace FEMaster.Form
             set => Edit(m => m.Relaxation = RelaxationRow.ToTerms(value));
         }
 
-        [Category("Time"), DisplayName("Analysis time"), Description("How long viscoelastic materials are followed, in the unit of the relaxation times; 0 = only the instant of loading.")]
+        [Category("Temperature"), DisplayName("At the start"), Description("Temperature of the whole body at the start, when it has no thermal stress. Without a temperature on an edge it stays like this.")]
+        public double InitialTemperature { get => Model.InitialTemperature; set => Edit(m => m.InitialTemperature = value); }
+
+        [Category("Temperature"), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
+        public double Conductivity { get => Model.Thermal.Conductivity; set => Edit(m => m.Thermal = m.Thermal with { Conductivity = value }); }
+
+        [Category("Temperature"), DisplayName("Heat capacity"), Description("Heat capacity per volume (density times specific heat). 0 = the temperature is steady from the start; otherwise the body warms up during the analysis time.")]
+        public double Capacity { get => Model.Thermal.Capacity; set => Edit(m => m.Thermal = m.Thermal with { Capacity = value }); }
+
+        [Category("Temperature"), DisplayName("Expansion"), Description("Thermal expansion: free strain per degree.")]
+        public double Expansion { get => Model.Thermal.Expansion; set => Edit(m => m.Thermal = m.Thermal with { Expansion = value }); }
+
+        [Category("Temperature"), DisplayName("WLF C1"), Description("Temperature makes a viscoelastic material relax faster: log10 of the time factor = -C1 (T - Tref) / (C2 + T - Tref). 0 = no effect.")]
+        public double C1 { get => Model.Thermal.C1; set => Edit(m => m.Thermal = m.Thermal with { C1 = value }); }
+
+        [Category("Temperature"), DisplayName("WLF C2"), Description("Second constant of the WLF equation, in degrees. 0 = no effect.")]
+        public double C2 { get => Model.Thermal.C2; set => Edit(m => m.Thermal = m.Thermal with { C2 = value }); }
+
+        [Category("Temperature"), DisplayName("WLF Tref"), Description("Temperature at which the relaxation times are given.")]
+        public double Reference { get => Model.Thermal.Reference; set => Edit(m => m.Thermal = m.Thermal with { Reference = value }); }
+
+        [Category("Time"), DisplayName("Analysis time"), Description("How long relaxation and heat are followed, in the unit of the relaxation times; 0 = only the instant of loading.")]
         public double AnalysisTime { get => Model.AnalysisTime; set => Edit(m => m.AnalysisTime = value); }
 
         [Category("Time"), DisplayName("Load duration"), Description("The loads act from time 0 for this long and are then taken off; 0 = they stay on.")]
@@ -41,10 +62,16 @@ namespace FEMaster.Form
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
         public LayerRow[] Layers
         {
-            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Relaxation = RelaxationRow.From(l.Relaxation) }).ToArray();
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Relaxation = RelaxationRow.From(l.Relaxation),
+                Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
+                C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
             set => editor.Apply(m =>
             {
-                m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize) { Relaxation = RelaxationRow.ToTerms(r.Relaxation) }).ToArray();
+                m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize) 
+                {
+                    Relaxation = RelaxationRow.ToTerms(r.Relaxation),
+                    Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
+                }).ToArray();
                 m.ValidateMaterial();
                 if (m.IsMeshGenerated) MeshGenerator.Generate(m);
             });
@@ -134,6 +161,24 @@ namespace FEMaster.Form
 
         [Description("Viscoelastic material: shares of Young's modulus that fade away with time. Empty = elastic.")]
         public RelaxationRow[] Relaxation { get; set; } = Array.Empty<RelaxationRow>();
+
+        [Category("Temperature"), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
+        public double Conductivity { get; set; }
+
+        [Category("Temperature"), DisplayName("Heat capacity"), Description("Heat capacity per volume (density times specific heat). 0 = the temperature is steady from the start; otherwise the body warms up during the analysis time.")]
+        public double Capacity { get; set; }
+
+        [Category("Temperature"), DisplayName("Expansion"), Description("Thermal expansion: free strain per degree.")]
+        public double Expansion { get; set; }
+
+        [Category("Temperature"), DisplayName("WLF C1"), Description("Temperature makes a viscoelastic material relax faster: log10 of the time factor = -C1 (T - Tref) / (C2 + T - Tref). 0 = no effect.")]
+        public double C1 { get; set; }
+
+        [Category("Temperature"), DisplayName("WLF C2"), Description("Second constant of the WLF equation, in degrees. 0 = no effect.")]
+        public double C2 { get; set; }
+
+        [Category("Temperature"), DisplayName("WLF Tref"), Description("Temperature at which the relaxation times are given.")]
+        public double Reference { get; set; }
 
         public override string ToString() => $"from y = {Top}: E = {YoungModulus}";
     }

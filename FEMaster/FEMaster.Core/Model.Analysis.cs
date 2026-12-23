@@ -17,8 +17,25 @@ namespace FEMaster.Core
         /// <summary>The step that the other results belong to.</summary>
         public int CurrentStep { get; private set; }
 
-        /// <summary>True if the materials have relaxation terms and a time to follow them.</summary>
-        public bool IsTimeDependent => AnalysisTime > 0 && (Relaxation.Length > 0 || Layers.Any(l => l.Relaxation.Length > 0));
+        // An element, or the ground beyond one side, with what it remembers of its past.
+        private sealed class Part
+        {
+            public readonly int[] Nodes;
+            public readonly int Material;
+            public readonly double[] Stiffness;
+            public readonly double[] Expansion; // forces for free strains at the corners; null if it has none
+
+            // Displacements of the nodes, then the free strains at the corners. The stress is the elastic one for Effective.
+            public double[] Present, Effective;
+            public bool IsSide; // of infinite ground
+            public double[][] Memory; // one for each relaxation term
+
+            public Part(int[] nodes, int material, double[] stiffness, double[] expansion)
+                => (Nodes, Material, Stiffness, Expansion) = (nodes, material, stiffness, expansion);
+        }
+
+        /// <summary>True if there is a time to follow and something that changes in it: relaxation or heat.</summary>
+        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Relaxation.Length > 0 || Layers.Any(l => l.Relaxation.Length > 0));
 
         /// <summary>Takes the results of another time step as those of the model.</summary>
         public void ShowTimeStep(int index)
@@ -28,6 +45,7 @@ namespace FEMaster.Core
             CornerStrains = step.CornerStrains;
             CornerStresses = step.CornerStresses;
             Reactions = step.Reactions;
+            Temperatures = step.Temperatures;
             Deformations = step.Deformations; // last: HasResults depends on it
         }
 
@@ -82,17 +100,40 @@ namespace FEMaster.Core
             for (int i = 0; i < nDof; i++)
                 if (isFixed[i] || (axisymmetric && i % 2 == 0 && mesh.Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
 
+            var expansion = Layers.Select(l => l.Thermal.Expansion).Prepend(Thermal.Expansion).ToArray();
+            if (HasTwoWheels && HasTemperatureEdges)
+            {
+                // both would break the sum of the two wheels
+                if (expansion.Any(e => e != 0))
+                    throw new InvalidOperationException("Thermal expansion cannot be combined with a second wheel: set it to 0, or use one wheel.");
+                foreach (var c in Conditions.Where(c => c.Kind == ConditionKind.Temperature))
+                    for (int i = 0; i < c.Count; i++)
+                        if (Contours[c.Contour][(c.First + i) % Contours[c.Contour].Length].Y != Contours[c.Contour][(c.First + i + 1) % Contours[c.Contour].Length].Y)
+                            throw new InvalidOperationException("With a second wheel, only level edges can have a temperature.");
+            }
+
             // Everything that has stiffness: the elements in their order, then the infinite ones.
-            var parts = new List<(int[] Nodes, int Material, double[] Stiffness)>(ElementsNo);
+            var parts = new List<Part>(ElementsNo);
             for (int i = 0; i < ElementsNo; i++)
             {
                 int[] nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement).ToArray();
                 int material = LayerOf(Elements[i]);
                 var ke = new double[nodes.Length * nodes.Length * 4];
+                var forces = expansion[material] != 0 ? new double[nodes.Length * 6] : null;
                 Node a = mesh.Nodes[nodes[0]], b = mesh.Nodes[nodes[1]], c = mesh.Nodes[nodes[2]];
-                if (QuadraticElements) new QuadraticTriangle(a, b, c, Thickness, axisymmetric).Stiffness(materials[material], ke);
-                else new CsTriangle(a, b, c, Thickness, axisymmetric).Stiffness(materials[material], ke);
-                parts.Add((nodes, material, ke));
+                if (QuadraticElements)
+                {
+                    var triangle = new QuadraticTriangle(a, b, c, Thickness, axisymmetric);
+                    triangle.Stiffness(materials[material], ke);
+                    if (forces != null) triangle.Expansion(materials[material], forces);
+                }
+                else
+                {
+                    var triangle = new CsTriangle(a, b, c, Thickness, axisymmetric);
+                    triangle.Stiffness(materials[material], ke);
+                    if (forces != null) triangle.Expansion(materials[material], forces);
+                }
+                parts.Add(new Part(nodes, material, ke, forces));
             }
             parts.AddRange(InfiniteElements(mesh, materials, loads));
 
@@ -106,63 +147,115 @@ namespace FEMaster.Core
             ShowTimeStep(steps.FindLastIndex(s => s.IsLoaded));
         }
 
-        // Poisson's ratio is constant, so every stress of a material is its elastic stress for an "effective" displacement:
+        // Poisson's ratio is constant, so the stress of a part is its elastic stress for an "effective" displacement:
         // the held share of the present one plus a memory of the past for each relaxation term. The memory follows
         // the exact solution for a displacement that changes evenly during a step, so long steps stay stable.
+        // Free (thermal) strains are remembered in the same way. A warm part relaxes faster: its time runs faster.
         private List<TimeStep> FollowInTime(SolverMesh mesh, Elasticity[] materials,
-            List<(int[] Nodes, int Material, double[] Stiffness)> parts, bool[] free, bool[] isFixed, double[] loads)
+            List<Part> parts, bool[] free, bool[] isFixed, double[] loads)
         {
             var order = NestedDissection.Order(mesh.Nodes, mesh.Connectivity, mesh.PerElement);
             var relaxation = Layers.Select(l => l.Relaxation).Prepend(Relaxation).ToArray();
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
-            var memory = relaxation.Select(terms => terms.Select(_ => new double[free.Length]).ToArray()).ToArray();
-            var effective = relaxation.Select(_ => new double[free.Length]).ToArray();
+            var thermal = Layers.Select(l => l.Thermal).Prepend(Thermal).ToArray();
+            foreach (var part in parts)
+            {
+                int size = part.Nodes.Length * 2 + (part.Expansion != null ? 3 : 0);
+                part.Present = new double[size];
+                part.Effective = new double[size];
+                part.Memory = relaxation[part.Material].Select(_ => new double[size]).ToArray();
+            }
 
-            var results = new List<TimeStep>();
-            var u = new double[free.Length];
-            var steps = IsTimeDependent ? Steps(relaxation).ToArray() : new[] { (Step: 0.0, IsLoaded: true) };
+            var steps = IsTimeDependent ? Steps(relaxation, thermal).ToArray() : new[] { (Step: 0.0, IsLoaded: true) };
+            var temperatures = FollowHeat(steps.Select(s => s.Step).ToArray());
 
-            // share of a displacement change during a step that is still felt at its end
+            // Share of a change during a step that is still felt at its end.
             static double Felt(PronyTerm t, double step) => step == 0 ? 1 : -double.ExpM1(-step / t.Time) * t.Time / step;
 
-            // The system depends on the length of the step only, and there are few different ones.
-            var solvers = InParallel(steps.Select(s => s.Step).Distinct(), step => (Step: step, Solve:
-                Factor(order, parts, relaxation.Select((terms, m) => held[m] + terms.Sum(t => t.Share * Felt(t, step))).ToArray(), free)))
-                .ToDictionary(s => s.Step, s => s.Solve);
-
-            double time = 0;
-            foreach (var (step, isLoaded) in steps)
+            // Length of a step as each part feels it, from the mean temperature of its corners.
+            double[] OwnSteps(int s) => parts.Select(part =>
             {
-                time += step;
+                if (relaxation[part.Material].Length == 0 || steps[s].Step == 0) return steps[s].Step;
+                int corners = part.IsSide ? 2 : 3;
+                double mean = 0;
+                for (int i = 0; i < corners; i++)
+                    mean += (temperatures[Math.Max(s - 1, 0)][part.Nodes[i]] + temperatures[s][part.Nodes[i]]) / (2 * corners);
+                return steps[s].Step / thermal[part.Material].Shift(mean);
+            }).ToArray();
 
-                // what the stresses would be if nothing moved in this step
-                for (int m = 0; m < relaxation.Length; m++)
+            // The system depends on the length of the step only, unless the relaxation changes with the temperature.
+            bool changing = IsHeatingUp && relaxation.Zip(thermal).Any(m => m.First.Length > 0 && m.Second.C1 != 0);
+            var solvers = new Dictionary<(double, int), Func<double[], double[]>>();
+            (double, int) Key(int s) => (steps[s].Step, changing ? s : 0);
+
+            var results = new List<TimeStep>();
+            double time = 0;
+            for (int s = 0; s < steps.Length; s++)
+            {
+                if (!solvers.ContainsKey(Key(s)))
                 {
-                    Array.Clear(effective[m]);
-                    for (int k = 0; k < relaxation[m].Length; k++)
+                    // prepares as many as the computer can do at once; the used ones are not needed again
+                    solvers.Clear();
+                    var ahead = Enumerable.Range(s, steps.Length - s).GroupBy(Key).Select(g => g.First()).Take(changing ? Environment.ProcessorCount : int.MaxValue);
+                    foreach (var (key, ready) in InParallel(ahead, k =>
                     {
-                        var term = relaxation[m][k];
-                        double fade = Math.Exp(-step / term.Time), felt = term.Share * Felt(term, step);
-                        for (int i = 0; i < u.Length; i++)
+                        double[] own = OwnSteps(k);
+                        return (Key(k), Factor(order, parts, parts.Select((p, i) => held[p.Material] + relaxation[p.Material].Sum(t => t.Share * Felt(t, own[i]))).ToArray(), free));
+                    })) solvers[key] = ready;
+                }
+
+                var (step, isLoaded) = steps[s];
+                time += step;
+                double[] ownSteps = OwnSteps(s);
+
+                // what the stresses would be if nothing moved in this step, but the temperature changed
+                for (int p = 0; p < parts.Count; p++)
+                {
+                    var part = parts[p];
+                    var terms = relaxation[part.Material];
+                    int dofs = part.Nodes.Length * 2;
+                    Array.Clear(part.Effective);
+                    for (int k = 0; k < terms.Length; k++)
+                    {
+                        double fade = Math.Exp(-ownSteps[p] / terms[k].Time), felt = terms[k].Share * Felt(terms[k], ownSteps[p]);
+                        var memory = part.Memory[k];
+                        for (int i = 0; i < memory.Length; i++)
+                            part.Effective[i] += memory[i] = fade * memory[i] - felt * part.Present[i];
+                    }
+                    if (part.Expansion == null) continue;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        double strain = thermal[part.Material].Expansion * (temperatures[s][part.Nodes[i]] - InitialTemperature);
+                        part.Present[dofs + i] = strain;
+                        part.Effective[dofs + i] += held[part.Material] * strain;
+                        for (int k = 0; k < terms.Length; k++)
                         {
-                            memory[m][k][i] = fade * memory[m][k][i] - felt * u[i];
-                            effective[m][i] += memory[m][k][i];
+                            double now = terms[k].Share * Felt(terms[k], ownSteps[p]) * strain;
+                            part.Memory[k][dofs + i] += now;
+                            part.Effective[dofs + i] += now;
                         }
                     }
                 }
-                double[] past = Forces(parts, effective);
-                u = solvers[step](past.Select((f, i) => (isLoaded ? loads[i] : 0) - f).ToArray());
+                double[] past = Forces(parts, free.Length);
+                double[] u = solvers[Key(s)](past.Select((f, i) => (isLoaded ? loads[i] : 0) - f).ToArray());
 
-                for (int m = 0; m < relaxation.Length; m++)
+                for (int p = 0; p < parts.Count; p++)
                 {
-                    for (int i = 0; i < u.Length; i++) effective[m][i] = held[m] * u[i];
-                    for (int k = 0; k < relaxation[m].Length; k++)
+                    var part = parts[p];
+                    var terms = relaxation[part.Material];
+                    for (int i = 0; i < part.Nodes.Length * 2; i++)
                     {
-                        double felt = relaxation[m][k].Share * Felt(relaxation[m][k], step);
-                        for (int i = 0; i < u.Length; i++) effective[m][i] += memory[m][k][i] += felt * u[i];
+                        double now = part.Present[i] = u[part.Nodes[i / 2] * 2 + i % 2];
+                        part.Effective[i] = held[part.Material] * now;
+                    }
+                    for (int k = 0; k < terms.Length; k++)
+                    {
+                        double felt = terms[k].Share * Felt(terms[k], ownSteps[p]);
+                        for (int i = 0; i < part.Nodes.Length * 2; i++)
+                            part.Effective[i] += part.Memory[k][i] += felt * part.Present[i];
                     }
                 }
-                results.Add(Collect(mesh, materials, parts, isFixed, isLoaded ? loads : new double[loads.Length], time, isLoaded, u, effective));
+                results.Add(Collect(mesh, materials, parts, isFixed, isLoaded ? loads : new double[loads.Length], time, isLoaded, u, temperatures[s]));
             }
             return results;
         }
@@ -182,9 +275,11 @@ namespace FEMaster.Core
         }
 
         // Step lengths, short after each change of the load and then longer and longer. A step of 0 is the change itself.
-        private IEnumerable<(double Step, bool IsLoaded)> Steps(PronyTerm[][] relaxation)
+        private IEnumerable<(double Step, bool IsLoaded)> Steps(PronyTerm[][] relaxation, Thermal[] thermal)
         {
-            double fastest = relaxation.SelectMany(t => t).Min(t => t.Time);
+            // nothing gets warmer than the start and the edges
+            double warmest = Conditions.Where(c => c.Kind == ConditionKind.Temperature).Select(c => c.X).Append(InitialTemperature).Max();
+            double fastest = relaxation.SelectMany((terms, m) => terms.Select(t => t.Time * thermal[m].Shift(warmest))).DefaultIfEmpty(0).Min();
             double loaded = LoadDuration > 0 ? Math.Min(LoadDuration, AnalysisTime) : AnalysisTime;
             foreach (var (length, isLoaded) in new[] { (loaded, true), (AnalysisTime - loaded, false) })
             {
@@ -203,26 +298,28 @@ namespace FEMaster.Core
             }
         }
 
-        private static double[] Forces(List<(int[] Nodes, int Material, double[] Stiffness)> parts, double[][] displacement)
+        // Nodal forces of the effective displacements.
+        private static double[] Forces(List<Part> parts, int size)
         {
-            var forces = new double[displacement[0].Length];
-            foreach (var (nodes, material, stiffness) in parts)
+            var forces = new double[size];
+            foreach (var part in parts)
             {
-                double[] u = displacement[material];
-                int n = nodes.Length * 2;
+                int n = part.Nodes.Length * 2;
                 for (int r = 0; r < n; r++)
                 {
                     double sum = 0;
-                    for (int s = 0; s < n; s++) sum += stiffness[r * n + s] * u[nodes[s / 2] * 2 + s % 2];
-                    forces[nodes[r / 2] * 2 + r % 2] += sum;
+                    for (int s = 0; s < n; s++) sum += part.Stiffness[r * n + s] * part.Effective[s];
+                    if (part.Expansion != null)
+                        for (int s = 0; s < 3; s++) sum -= part.Expansion[r * 3 + s] * part.Effective[n + s];
+                    forces[part.Nodes[r / 2] * 2 + r % 2] += sum;
                 }
             }
             return forces;
         }
 
-        // Prepares the solution of the system in which the stiffness of each material is multiplied by its scale.
+        // Prepares the solution of the system in which the stiffness of each part is multiplied by its scale.
         private static Func<double[], double[]> Factor(int[] order,
-            List<(int[] Nodes, int Material, double[] Stiffness)> parts, double[] scale, bool[] free)
+            List<Part> parts, double[] scale, bool[] free)
         {
             var map = new int[free.Length];
             Array.Fill(map, -1);
@@ -239,8 +336,10 @@ namespace FEMaster.Core
             var cols = new int[size];
             var values = new double[size];
             int count = 0;
-            foreach (var (nodes, material, stiffness) in parts)
+            for (int p = 0; p < parts.Count; p++)
             {
+                int[] nodes = parts[p].Nodes;
+                double[] stiffness = parts[p].Stiffness;
                 int n = nodes.Length * 2;
                 for (int a = 0; a < n; a++)
                 {
@@ -252,7 +351,7 @@ namespace FEMaster.Core
                         if (col < row) continue;
                         rows[count] = row;
                         cols[count] = col;
-                        values[count++] = scale[material] * stiffness[a * n + b];
+                        values[count++] = scale[p] * stiffness[a * n + b];
                     }
                 }
             }
@@ -274,24 +373,27 @@ namespace FEMaster.Core
         }
 
         // Strains follow from the displacements, stresses from the effective displacements of each material.
-        private TimeStep Collect(SolverMesh mesh, Elasticity[] materials, List<(int[] Nodes, int Material, double[] Stiffness)> parts,
-            bool[] isFixed, double[] loads, double time, bool isLoaded, double[] u, double[][] effective)
+        private TimeStep Collect(SolverMesh mesh, Elasticity[] materials, List<Part> parts,
+            bool[] isFixed, double[] loads, double time, bool isLoaded, double[] u, double[] temperatures)
         {
             var strains = new double[ElementsNo * 12];
             var stresses = new double[ElementsNo * 12];
             Span<double> part = stackalloc double[12], unused = stackalloc double[4];
             for (int i = 0; i < ElementsNo; i++)
             {
-                var (nodes, material, _) = parts[i];
-                Strain(nodes, effective[material], part);
-                for (int k = 0; k < 12; k += 4) materials[material].Stress(part.Slice(k, 4), stresses.AsSpan(i * 12 + k, 4));
+                var material = materials[parts[i].Material];
+                Strain(parts[i], parts[i].Effective, part);
+                AddFree(parts[i], parts[i].Effective, part, -1);
+                for (int k = 0; k < 12; k += 4) material.Stress(part.Slice(k, 4), stresses.AsSpan(i * 12 + k, 4));
 
                 var strain = strains.AsSpan(i * 12, 12);
-                Strain(nodes, u, strain);
-                for (int k = 0; k < 12; k += 4) materials[material].Stress(strain.Slice(k, 4), unused); // for the strain out of the plane
+                Strain(parts[i], parts[i].Present, strain);
+                AddFree(parts[i], parts[i].Present, strain, -1);
+                for (int k = 0; k < 12; k += 4) material.Stress(strain.Slice(k, 4), unused); // for the strain out of the plane
+                AddFree(parts[i], parts[i].Present, strain, 1);
             }
 
-            double[] forces = Forces(parts, effective);
+            double[] forces = Forces(parts, u.Length);
             var reactions = new double[u.Length];
             for (int i = 0; i < u.Length; i++) reactions[i] = isFixed[i] ? forces[i] - loads[i] : 0;
             // The middle of a side is not a node of the model, so its share goes to the ends.
@@ -303,12 +405,25 @@ namespace FEMaster.Core
                     reactions[side.B * 2 + d] += reactions[middle * 2 + d] / 2;
                 }
             }
-            return new TimeStep(time, isLoaded, u.AsSpan(0, NodesNo * 2).ToArray(), reactions.AsSpan(0, NodesNo * 2).ToArray(), strains, stresses);
+            return new TimeStep(time, isLoaded, u.AsSpan(0, NodesNo * 2).ToArray(), reactions.AsSpan(0, NodesNo * 2).ToArray(), strains, stresses, temperatures);
 
-            void Strain(int[] nodes, double[] displacement, Span<double> strain)
+            // The free strain at the corners; a constant strain gets the mean of them.
+            void AddFree(Part p, double[] values, Span<double> strain, int sign)
             {
-                Span<double> ue = stackalloc double[12];
-                for (int j = 0; j < nodes.Length * 2; j++) ue[j] = displacement[nodes[j / 2] * 2 + j % 2];
+                if (p.Expansion == null) return;
+                var at = values.AsSpan(values.Length - 3);
+                for (int k = 0; k < 3; k++)
+                {
+                    double own = sign * (QuadraticElements ? at[k] : (at[0] + at[1] + at[2]) / 3);
+                    strain[k * 4] += own;
+                    strain[k * 4 + 1] += own;
+                    strain[k * 4 + 3] += own;
+                }
+            }
+
+            void Strain(Part p, double[] ue, Span<double> strain)
+            {
+                int[] nodes = p.Nodes;
                 Node a = mesh.Nodes[nodes[0]], b = mesh.Nodes[nodes[1]], c = mesh.Nodes[nodes[2]];
                 bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
                 if (QuadraticElements)

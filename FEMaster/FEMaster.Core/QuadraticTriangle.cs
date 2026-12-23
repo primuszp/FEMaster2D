@@ -69,6 +69,30 @@ namespace FEMaster.Core
             }
         }
 
+        /// <summary>Fills the 12x3 matrix that turns free (thermal) strains at the corners into nodal forces.</summary>
+        public void Expansion(in Elasticity d, Span<double> matrix)
+        {
+            Span<double> dx = stackalloc double[6], dy = stackalloc double[6], h = stackalloc double[6];
+            matrix.Clear();
+            foreach (var (a, weight) in Gauss)
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    double radius = Shape(k == 0 ? 1 - 2 * a : a, k == 1 ? 1 - 2 * a : a, k == 2 ? 1 - 2 * a : a, dx, dy, h);
+                    double force = weight * area * (axisymmetric ? 2 * Math.PI * radius : thickness) * d.Hindered;
+                    for (int i = 0; i < 6; i++)
+                    {
+                        for (int corner = 0; corner < 3; corner++)
+                        {
+                            double share = force * (corner == k ? 1 - 2 * a : a);
+                            matrix[6 * i + corner] += share * (dx[i] + h[i]);
+                            matrix[6 * i + 3 + corner] += share * dy[i];
+                        }
+                    }
+                }
+            }
+        }
+
         /// <summary>
         /// Strain at the three corners. It is taken at inner points, where it is most accurate and where the radius
         /// is never zero, and extended to the corners.
