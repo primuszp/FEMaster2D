@@ -200,6 +200,32 @@ namespace FEMaster.Tests
         }
 
         [Fact]
+        public void DeletingALooseNodeDropsTheSelection()
+        {
+            editor.Open(new Model { Nodes = new[] { new Node(1, 0, 0), new Node(2, 50, 0) } });
+            Paint().Dispose();
+            Click(50, 0);
+            Assert.Equal(1, Assert.Single(tool.Selection));
+            tool.DeleteSelection();
+            Assert.Empty(tool.Selection);
+        }
+
+        [Fact]
+        public void ZoomingFarIntoLayersStaysFast()
+        {
+            var m = CoreTests.Meshed(500, CoreTests.Rect(0, 0, 3000, 3000));
+            m.Layers = new[] { new Layer(1500, 100, 0.3, 0) };
+            editor.Open(m);
+            viewport.Zoom = 2000; // the closest the wheel gets
+            viewport.TranslateX = 1000 * viewport.Zoom;
+            viewport.TranslateY = (viewport.Height - 1500) * viewport.Zoom - 400;
+            var watch = Stopwatch.StartNew();
+            Paint().Dispose();
+            output.WriteLine($"{watch.ElapsedMilliseconds} ms");
+            Assert.InRange(watch.ElapsedMilliseconds, 0, 1000);
+        }
+
+        [Fact]
         public void NeighbouringTrianglesLeaveNoGapOrOverlap()
         {
             using (var layer = new RasterLayer(50, 50))

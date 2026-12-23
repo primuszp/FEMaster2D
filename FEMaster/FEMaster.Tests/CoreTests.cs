@@ -318,6 +318,34 @@ namespace FEMaster.Tests
             Assert.False(m.HasResults);
         }
 
+        [Fact]
+        public void ReactionBesideAnInfiniteEdgeHoldsTheGroundBeyondToo()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10));
+            m.Conditions = new[] { On(0, ConditionKind.Infinite, 1), On(3, ConditionKind.Support, 1), On(2, ConditionKind.Pressure, 1) };
+            m.Analyse();
+
+            // Force on the shared corner, collected from every element around it.
+            int corner = NodesWhere(m, n => n.X == 0 && n.Y == 0).Single();
+            int next = NodesWhere(m, n => n.Y == 0 && n.X > 0).MinBy(i => m.Nodes[i].X);
+            var elasticity = new Elasticity(m.YoungModulus, m.PoissonRatio, m.ProblemType);
+            var ke = new double[16];
+            InfiniteElement.Stiffness(m.Nodes[corner], m.Nodes[next], new Node(0, 5, 10), elasticity, m.Thickness, false, ke);
+            double expected = Force(ke, 0, corner, next);
+            foreach (var e in m.Elements)
+            {
+                int[] n = { e.Node1 - 1, e.Node2 - 1, e.Node3 - 1 };
+                if (!n.Contains(corner)) continue;
+                ke = new double[36];
+                new CsTriangle(m.Nodes[n[0]], m.Nodes[n[1]], m.Nodes[n[2]], m.Thickness).Stiffness(elasticity, ke);
+                expected += Force(ke, Array.IndexOf(n, corner) * 2, n);
+            }
+            Assert.Equal(expected, m.Reactions[corner * 2], 9);
+
+            double Force(double[] matrix, int row, params int[] nodes)
+                => Enumerable.Range(0, nodes.Length * 2).Sum(j => matrix[row * nodes.Length * 2 + j] * m.Deformations[nodes[j / 2] * 2 + j % 2]);
+        }
+
         // Expected values: layered elastic theory (Hankel transform), bonded layers on an infinite subgrade.
         [Fact]
         public void PavementAgreesWithLayeredElasticTheory()

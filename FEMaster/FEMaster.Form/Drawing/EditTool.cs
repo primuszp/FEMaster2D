@@ -42,7 +42,7 @@ namespace FEMaster.Form.Drawing
         private bool isPressed, isDragging;
         private (int Contour, int Index)? draggedPoint;
         private int draggedNode = -1;
-        private TriangleElement[] selectionOf;
+        private (TriangleElement[] Elements, int Nodes) selectionOf;
 
         public bool ShowGrid { get; set; } = true;
         public bool SnapToGrid { get; set; } = true;
@@ -124,7 +124,7 @@ namespace FEMaster.Form.Drawing
         {
             Selection = nodes.ToHashSet();
             SelectedContour = contour;
-            selectionOf = editor.Model.Elements;
+            selectionOf = (editor.Model.Elements, editor.Model.NodesNo);
             mesh.SelectedNodes = Selection;
             mesh.SelectedElement = -1;
             SelectionChanged?.Invoke();
@@ -134,7 +134,7 @@ namespace FEMaster.Form.Drawing
         private void OnModelChanged()
         {
             // Node indices only stay valid while the mesh topology is the same.
-            if (!ReferenceEquals(selectionOf, editor.Model.Elements)) Selection = new HashSet<int>();
+            if (selectionOf != (editor.Model.Elements, editor.Model.NodesNo)) Selection = new HashSet<int>();
             SelectedContour = -1;
             mesh.SelectedNodes = Selection;
             Cancel();
@@ -429,7 +429,7 @@ namespace FEMaster.Form.Drawing
                     foreach (var layer in editor.Model.Layers)
                     {
                         foreach (var (a, b) in MeshGenerator.LinesInside(editor.Model.Contours, layer.Top))
-                            g.DrawLine(border, ToScreen(a), ToScreen(b));
+                            DrawDashed(g, border, ToScreen(a), ToScreen(b));
                     }
                 }
 
@@ -437,22 +437,42 @@ namespace FEMaster.Form.Drawing
                 {
                     var target = Snap(cursor);
                     if (mode == EditMode.Polygon)
-                        g.DrawLines(preview, points.Append(target).Select(ToScreen).ToArray());
+                        DrawDashed(g, preview, points.Append(target).Select(ToScreen).ToArray());
                     else if (Shape(points[0], target) is { } shape)
-                        g.DrawPolygon(preview, shape.Select(ToScreen).ToArray());
+                        DrawDashed(g, preview, shape.Append(shape[0]).Select(ToScreen).ToArray());
                 }
 
                 if (!isDragging) return;
                 if (draggedPoint is { } d)
                 {
                     var c = editor.Model.Contours[d.Contour];
-                    g.DrawLines(preview, new[]
-                    {
-                        ToScreen(c[(d.Index + c.Length - 1) % c.Length]), ToScreen(Snap(cursor)), ToScreen(c[(d.Index + 1) % c.Length])
-                    });
+                    DrawDashed(g, preview,
+                        ToScreen(c[(d.Index + c.Length - 1) % c.Length]), ToScreen(Snap(cursor)), ToScreen(c[(d.Index + 1) % c.Length]));
                 }
                 else if (draggedNode >= 0) g.DrawLine(preview, mesh.NodeScreen[draggedNode], cursor);
                 else g.DrawRectangle(preview, Box(pressed, cursor));
+            }
+        }
+
+        // GDI+ works through every dash, also those far outside the window, so only the visible part is drawn.
+        private void DrawDashed(Graphics g, Pen pen, params PointF[] line)
+        {
+            for (int i = 1; i < line.Length; i++)
+            {
+                PointF a = line[i - 1], b = line[i];
+                double dx = (double)b.X - a.X, dy = (double)b.Y - a.Y, from = 0, to = 1;
+                Limit(a.X, dx, viewport.Width);
+                Limit(a.Y, dy, viewport.Height);
+                if (from < to) g.DrawLine(pen, (float)(a.X + from * dx), (float)(a.Y + from * dy), (float)(a.X + to * dx), (float)(a.Y + to * dy));
+
+                void Limit(double start, double delta, double size)
+                {
+                    const double margin = 10;
+                    if (delta == 0) { if (start < -margin || start > size + margin) to = -1; return; }
+                    double t0 = (-margin - start) / delta, t1 = (size + margin - start) / delta;
+                    from = Math.Max(from, Math.Min(t0, t1));
+                    to = Math.Min(to, Math.Max(t0, t1));
+                }
             }
         }
 
