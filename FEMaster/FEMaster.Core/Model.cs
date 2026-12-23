@@ -366,7 +366,8 @@ namespace FEMaster.Core
             for (int i = 0; i < nDof; i++)
                 if (isFixed[i] || (axisymmetric && i % 2 == 0 && Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
 
-            double[] u = Solve(triangles, elasticity, InfiniteElements(materials, loads), free, loads);
+            var infinite = InfiniteElements(materials, loads);
+            double[] u = Solve(triangles, elasticity, infinite, free, loads);
 
             var strains = new double[ElementsNo * 4];
             var stresses = new double[ElementsNo * 4];
@@ -384,6 +385,12 @@ namespace FEMaster.Core
 
                 triangles[i].NodalForces(stress, ue);
                 for (int j = 0; j < 6; j++) reactions[dofs[j]] += ue[j];
+            }
+            foreach (var (a, b, stiffness) in infinite)
+            {
+                int[] at = { a * 2, a * 2 + 1, b * 2, b * 2 + 1 };
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++) reactions[at[i]] += stiffness[i * 4 + j] * u[at[j]];
             }
             for (int i = 0; i < nDof; i++)
                 reactions[i] = isFixed[i] ? reactions[i] - loads[i] : 0;
