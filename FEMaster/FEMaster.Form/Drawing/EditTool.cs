@@ -20,7 +20,8 @@ namespace FEMaster.Form.Drawing
         FixX,
         FixY,
         Force,
-        Pressure
+        Pressure,
+        Infinite
     }
 
     /// <summary>

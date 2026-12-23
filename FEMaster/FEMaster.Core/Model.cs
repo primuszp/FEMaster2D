@@ -366,7 +366,7 @@ namespace FEMaster.Core
             for (int i = 0; i < nDof; i++)
                 if (isFixed[i] || (axisymmetric && i % 2 == 0 && Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
 
-            double[] u = Solve(triangles, elasticity, free, loads);
+            double[] u = Solve(triangles, elasticity, InfiniteElements(materials, loads), free, loads);
 
             var strains = new double[ElementsNo * 4];
             var stresses = new double[ElementsNo * 4];
@@ -394,7 +394,8 @@ namespace FEMaster.Core
             Deformations = u; // last: HasResults depends on it
         }
 
-        private double[] Solve(CsTriangle[] triangles, Elasticity[] elasticity, bool[] free, double[] loads)
+        private double[] Solve(CsTriangle[] triangles, Elasticity[] elasticity,
+            List<(int A, int B, double[] Stiffness)> infinite, bool[] free, double[] loads)
         {
             var map = new int[free.Length];
             Array.Fill(map, -1);
@@ -405,10 +406,11 @@ namespace FEMaster.Core
                 if (free[node * 2 + 1]) map[node * 2 + 1] = nFree++;
             }
 
-            // upper triangle of each 6x6 element matrix = 21 entries
-            var rows = new int[ElementsNo * 21];
-            var cols = new int[ElementsNo * 21];
-            var values = new double[ElementsNo * 21];
+            // upper triangle of each 6x6 element matrix = 21 entries, of a 4x4 one = 10
+            int size = ElementsNo * 21 + infinite.Count * 10;
+            var rows = new int[size];
+            var cols = new int[size];
+            var values = new double[size];
             int count = 0;
             Span<int> dofs = stackalloc int[6];
             Span<double> ke = stackalloc double[36];
@@ -416,17 +418,28 @@ namespace FEMaster.Core
             {
                 triangles[i].Stiffness(elasticity[i], ke);
                 GetElementDofs(i, dofs);
-                for (int a = 0; a < 6; a++)
+                Add(dofs, ke);
+            }
+            foreach (var (a, b, stiffness) in infinite)
+            {
+                dofs[0] = a * 2; dofs[1] = a * 2 + 1;
+                dofs[2] = b * 2; dofs[3] = b * 2 + 1;
+                Add(dofs.Slice(0, 4), stiffness);
+            }
+
+            void Add(ReadOnlySpan<int> of, ReadOnlySpan<double> matrix)
+            {
+                for (int a = 0; a < of.Length; a++)
                 {
-                    int row = map[dofs[a]];
+                    int row = map[of[a]];
                     if (row < 0) continue;
-                    for (int b = 0; b < 6; b++)
+                    for (int b = 0; b < of.Length; b++)
                     {
-                        int col = map[dofs[b]];
+                        int col = map[of[b]];
                         if (col < row) continue;
                         rows[count] = row;
                         cols[count] = col;
-                        values[count++] = ke[a * 6 + b];
+                        values[count++] = matrix[a * of.Length + b];
                     }
                 }
             }

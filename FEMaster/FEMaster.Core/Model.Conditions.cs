@@ -140,6 +140,7 @@ namespace FEMaster.Core
             foreach (var c in Conditions)
             {
                 var outline = Contours[c.Contour];
+                if (c.Kind == ConditionKind.Infinite) continue;
                 if (c.Kind == ConditionKind.Support)
                 {
                     foreach (int n in NodesOn(outline, c.First, c.Count, boundary))
@@ -157,12 +158,54 @@ namespace FEMaster.Core
             }
         }
 
+        // Stiffness of the ground beyond the infinite edges, by node pair.
+        private List<(int A, int B, double[] Stiffness)> InfiniteElements(Elasticity[] materials, double[] loads)
+        {
+            var found = new List<(int A, int B, double[] Stiffness)>();
+            var infinite = Conditions.Where(c => c.Kind == ConditionKind.Infinite).ToList();
+            if (infinite.Count == 0) return found;
+
+            bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
+            var pole = LoadCenter(loads, axisymmetric);
+            var boundary = BoundaryEdges();
+            foreach (var c in infinite)
+            {
+                foreach (var (a, b, apex) in EdgesOn(Contours[c.Contour], c.First, c.Count, boundary))
+                {
+                    Node p = Nodes[a], q = Nodes[b], inside = Nodes[apex];
+                    // Rays from the load must leave the model through the edge.
+                    double side = CsTriangle.SignedDoubleArea(p, q, pole) / CsTriangle.SignedDoubleArea(p, q, inside);
+                    if (!(side > 1e-9))
+                        throw new InvalidOperationException("An infinite edge must be opposite the load, not in line with it or behind it.");
+
+                    var ke = new double[16];
+                    InfiniteElement.Stiffness(p, q, pole, materials[LayerAt((p.Y + q.Y + inside.Y) / 3)], Thickness, axisymmetric, ke);
+                    found.Add((a, b, ke));
+                }
+            }
+            return found;
+        }
+
+        private Node LoadCenter(double[] loads, bool axisymmetric)
+        {
+            double x = 0, y = 0, total = 0;
+            for (int i = 0; i < NodesNo; i++)
+            {
+                double size = Math.Sqrt(loads[i * 2] * loads[i * 2] + loads[i * 2 + 1] * loads[i * 2 + 1]);
+                x += size * Nodes[i].X;
+                y += size * Nodes[i].Y;
+                total += size;
+            }
+            if (total == 0) throw new InvalidOperationException("A model with an infinite edge needs a load.");
+            return new Node(0, axisymmetric ? 0 : x / total, y / total);
+        }
+
         private static Condition ReadCondition(string[] parts, List<(double, double)[]> contours)
         {
             var c = new Condition(Enum.Parse<ConditionKind>(parts[1], true),
                 Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6]));
             if (c.Contour >= contours.Count || c.First >= contours[c.Contour].Length || c.Count > contours[c.Contour].Length
-                || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind == ConditionKind.Pressure))
+                || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind is ConditionKind.Pressure or ConditionKind.Infinite))
                 throw new InvalidDataException("A support or load refers to an outline that does not exist.");
             return c;
         }
