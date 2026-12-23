@@ -1,0 +1,190 @@
+using System;
+using System.Drawing;
+using System.Globalization;
+using System.Linq;
+using System.Windows.Forms;
+using FEMaster.Core;
+
+namespace FEMaster.Form
+{
+    /// <summary>Small window at the mouse pointer that asks for numbers.</summary>
+    internal sealed class ValueDialog : System.Windows.Forms.Form
+    {
+        private readonly TextBox[] boxes;
+
+        /// <summary>Returns the entered numbers, or null if the user cancelled.</summary>
+        public static double[] Ask(IWin32Window owner, string title, params (string Label, double Value)[] fields)
+        {
+            using (var dialog = new ValueDialog(title, fields))
+                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.boxes.Select(b => Parse(b.Text).Value).ToArray() : null;
+        }
+
+        private ValueDialog(string title, (string Label, double Value)[] fields)
+        {
+            Text = title;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.Panel;
+            ForeColor = Theme.Text;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Padding = new Padding(12);
+            Theme.DarkTitleBar(this);
+
+            var table = NewTable();
+            boxes = fields.Select(f => AddField(table, f.Label, f.Value)).ToArray();
+            table.Controls.Add(OkCancel(this, () => boxes.All(b => Check(b))));
+            table.SetColumnSpan(table.Controls[table.Controls.Count - 1], 2);
+            Controls.Add(table);
+
+            Load += (s, e) =>
+            {
+                var area = Screen.FromPoint(MousePosition).WorkingArea;
+                Location = new Point(Math.Clamp(MousePosition.X + 16, area.Left, Math.Max(area.Left, area.Right - Width)),
+                    Math.Clamp(MousePosition.Y + 16, area.Top, Math.Max(area.Top, area.Bottom - Height)));
+            };
+        }
+
+        internal static TableLayoutPanel NewTable() => new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Dock = DockStyle.Fill
+        };
+
+        internal static TextBox AddField(TableLayoutPanel table, string label, double value)
+        {
+            var box = new TextBox
+            {
+                Text = value.ToString("R", CultureInfo.CurrentCulture), Width = 150, BackColor = Theme.Field, ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle, AccessibleName = label
+            };
+            table.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) });
+            table.Controls.Add(box);
+            return box;
+        }
+
+        internal static FlowLayoutPanel OkCancel(System.Windows.Forms.Form form, Func<bool> isValid)
+        {
+            Button ok = Theme.Button("OK", DialogResult.OK), cancel = Theme.Button("Cancel", DialogResult.Cancel);
+            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Anchor = AnchorStyles.Right, Margin = new Padding(0, 10, 0, 0) };
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+            form.AcceptButton = ok;
+            form.CancelButton = cancel;
+            form.FormClosing += (s, e) => e.Cancel = form.DialogResult == DialogResult.OK && !isValid();
+            return buttons;
+        }
+
+        // Both decimal separators are accepted.
+        internal static double? Parse(string text)
+            => double.TryParse(text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : (double?)null;
+
+        internal static bool Check(TextBox box)
+        {
+            if (Parse(box.Text) != null) return true;
+            System.Media.SystemSounds.Beep.Play();
+            box.Focus();
+            box.SelectAll();
+            return false;
+        }
+    }
+
+    /// <summary>Asks for the problem type and the material of a new project.</summary>
+    internal sealed class NewProjectDialog : System.Windows.Forms.Form
+    {
+        private static readonly (string Name, double E, double Nu)[] Materials =
+            { ("Steel", 210000, 0.3), ("Aluminium", 70000, 0.33), ("Concrete", 30000, 0.2) };
+
+        private readonly RadioButton[] types;
+        private readonly TextBox modulus, poisson, thickness;
+
+        public Model Model => new Model
+        {
+            ProblemType = (ProblemTypes)types.First(t => t.Checked).Tag,
+            YoungModulus = ValueDialog.Parse(modulus.Text).Value,
+            PoissonRatio = ValueDialog.Parse(poisson.Text).Value,
+            Thickness = ValueDialog.Parse(thickness.Text).Value
+        };
+
+        public NewProjectDialog()
+        {
+            Text = "New project";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Theme.Panel;
+            ForeColor = Theme.Text;
+            Font = new Font("Segoe UI", 9);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Padding = new Padding(16);
+            Theme.DarkTitleBar(this);
+
+            float scale = DeviceDpi / 96f;
+            var cards = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
+            types = new[]
+            {
+                Card(ProblemTypes.PlaneStress, "Thin plate loaded\nin its own plane"),
+                Card(ProblemTypes.PlaneStrain, "Long body, the same\nin every section"),
+                Card(ProblemTypes.Axisymmetric, "Body of revolution:\ndraw half its section")
+            };
+            cards.Controls.AddRange(types);
+
+            var fields = ValueDialog.NewTable();
+            fields.Dock = DockStyle.None;
+            var material = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text };
+            material.Items.AddRange(Materials.Select(m => (object)m.Name).ToArray());
+            fields.Controls.Add(new Label { Text = "Material", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) });
+            fields.Controls.Add(material);
+            modulus = ValueDialog.AddField(fields, "Young's modulus", 0);
+            poisson = ValueDialog.AddField(fields, "Poisson's ratio", 0);
+            thickness = ValueDialog.AddField(fields, "Thickness", 1);
+            material.SelectedIndexChanged += (s, e) =>
+            {
+                modulus.Text = Materials[material.SelectedIndex].E.ToString(CultureInfo.CurrentCulture);
+                poisson.Text = Materials[material.SelectedIndex].Nu.ToString(CultureInfo.CurrentCulture);
+            };
+            material.SelectedIndex = 0;
+
+            var all = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Dock = DockStyle.Fill };
+            all.Controls.Add(new Label { Text = "What kind of problem is it?", Font = new Font("Segoe UI Semibold", 12), AutoSize = true, Margin = new Padding(3, 0, 3, 10) });
+            all.Controls.Add(cards);
+            all.Controls.Add(fields);
+            all.Controls.Add(new Label { Text = "Use matching units, for example mm, N and MPa.", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(3, 8, 3, 0) });
+            all.Controls.Add(ValueDialog.OkCancel(this, IsValid));
+            Controls.Add(all);
+
+            foreach (var t in types) t.CheckedChanged += (s, e) => thickness.Enabled = !types[2].Checked; // a full ring has none
+            types[0].Checked = true;
+
+            RadioButton Card(ProblemTypes type, string text)
+            {
+                var card = new RadioButton
+                {
+                    Appearance = Appearance.Button, Tag = type, Text = Names.Of(type) + "\n" + text, Image = Icons.Problem(type, scale),
+                    TextImageRelation = TextImageRelation.ImageAboveText, TextAlign = ContentAlignment.BottomCenter, ImageAlign = ContentAlignment.TopCenter,
+                    Size = new Size((int)(178 * scale), (int)(165 * scale)), FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, Margin = new Padding(4)
+                };
+                card.FlatAppearance.BorderColor = Theme.Border;
+                card.FlatAppearance.CheckedBackColor = Theme.Accent;
+                card.FlatAppearance.MouseOverBackColor = Theme.Hover;
+                return card;
+            }
+        }
+
+        private bool IsValid()
+        {
+            if (!ValueDialog.Check(modulus) || !ValueDialog.Check(poisson) || !ValueDialog.Check(thickness)) return false;
+            try
+            {
+                Model.ValidateMaterial();
+                return true;
+            }
+            catch (InvalidOperationException e)
+            {
+                MessageBox.Show(this, e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+    }
+}

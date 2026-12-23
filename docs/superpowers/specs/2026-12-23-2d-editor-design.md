@@ -1,0 +1,29 @@
+# FEMaster 2D editor: design and plan
+
+**Intent:** turn the viewer into a program in which a 2D problem can be drawn, meshed, solved and inspected,
+and remove the slow assembly, solver and drawing code.
+
+**Approaches considered**
+1. *Contour + automatic mesh* (chosen by the owner): draw outlines, the program triangulates them.
+2. Mesh editor only: place nodes and triangles by hand. Less code, impractical beyond a few dozen elements.
+3. Speed-up only, no editor.
+
+**Decisions**
+- A shape drawn inside another shape is a hole (even-odd rule), so there is no separate hole type.
+- Mesh: Delaunay refinement (Ruppert) in `MeshGenerator`; element size is a model property, 0 = automatic.
+- Solver: sparse Cholesky with geometric nested dissection instead of Jacobi-PCG. A mechanism is reported as an error.
+- The "Penalty" menu item never had any effect; it is removed with its dead code.
+- Undo: every edit works on a shallow `Model.Snapshot()` and replaces arrays, never mutates shared items.
+- File format: still `.fem`. Outlines are stored in `%!` comment lines, which older readers skip;
+  plane stress/strain is an optional 8th header field.
+- Drawing: the mesh is rasterised into one cached bitmap; mouse movement only copies it.
+- Contour edits re-mesh a generated mesh and carry supports and loads over. Imported meshes are left alone.
+
+**Second step: axisymmetric problems and edge conditions**
+- `ProblemTypes.Axisymmetric`: same triangle with a hoop strain, integrated at the centroid; stress and strain have a 4th component.
+- `Condition`: a support, force or pressure on an outline edge or point. It is turned into nodal values when solving,
+  so it does not depend on the mesh. Imported meshes have no outline; there the same tools write to the nodes.
+
+**Non-goals:** curved elements, several materials, DXF import.
+
+**Order of work:** core + tests, drawing, editor UI, check in the running program.

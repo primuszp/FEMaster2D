@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 using FEMaster.Form.Controls;
@@ -26,8 +26,8 @@ namespace FEMaster.Form.Drawing
             viewport.MouseMove += OnViewportMouseMove;
             viewport.MouseDown += OnViewportMouseDown;
             viewport.MouseWheel += OnViewportMouseWheel;
-            viewport.MouseEnter += (s, e) => Cursor.Hide();
-            viewport.MouseLeave += (s, e) => Cursor.Show();
+            // The crosshair replaces the pointer. A blank cursor, unlike Cursor.Hide, leaves dialogs their pointer.
+            using (var blank = new Bitmap(32, 32)) viewport.Cursor = new Cursor(blank.GetHicon());
         }
 
         #endregion
@@ -40,6 +40,8 @@ namespace FEMaster.Form.Drawing
             {
                 WorldToScreen = viewport.WorldToScreen,
                 ScreenToWorld = viewport.ScreenToWorld,
+                ViewSize = viewport.ClientSize,
+                UiScale = viewport.DeviceDpi / 96f,
                 ViewKey = HashCode.Combine(viewport.Width, viewport.Height, viewport.Zoom, viewport.TranslateX, viewport.TranslateY)
             });
         }

@@ -25,9 +25,6 @@ namespace FEMaster.Form
             this.exitMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.analyseMenu = new System.Windows.Forms.ToolStripMenuItem();
             this.analyseMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.toolStripSeparator2 = new System.Windows.Forms.ToolStripSeparator();
-            this.bcDirectMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.bcPenaltyMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripSeparator4 = new System.Windows.Forms.ToolStripSeparator();
             this.defZoomMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripSeparator5 = new System.Windows.Forms.ToolStripSeparator();
@@ -38,13 +35,6 @@ namespace FEMaster.Form
             this.showNodeNumbersMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showEdgesMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripSeparator3 = new System.Windows.Forms.ToolStripSeparator();
-            this.resultNoneMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.resultSigmaXMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.resultSigmaYMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.resultTauXYMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.resultEpsilonXMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.resultEpsilonYMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.resultGammaXYMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.resultsMenu = new System.Windows.Forms.ToolStripMenuItem();
             this.showReportMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.viewport = new FEMaster.Form.Controls.Viewport();
@@ -57,8 +47,6 @@ namespace FEMaster.Form
             // 
             // menuStrip
             // 
-            this.menuStrip.BackColor = System.Drawing.SystemColors.MenuBar;
-            this.menuStrip.ForeColor = System.Drawing.Color.Black;
             this.menuStrip.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.fileMenu,
             this.analyseMenu,
@@ -112,9 +100,6 @@ namespace FEMaster.Form
             // 
             this.analyseMenu.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.analyseMenuItem,
-            this.toolStripSeparator2,
-            this.bcDirectMenuItem,
-            this.bcPenaltyMenuItem,
             this.toolStripSeparator4,
             this.defZoomMenuItem,
             this.toolStripSeparator5,
@@ -122,7 +107,6 @@ namespace FEMaster.Form
             this.analyseMenu.Name = "analyseMenu";
             this.analyseMenu.Size = new System.Drawing.Size(60, 20);
             this.analyseMenu.Text = "&Analyse";
-            this.analyseMenu.DropDownOpening += new System.EventHandler(this.OnAnalyseMenuOpening);
             // 
             // analyseMenuItem
             // 
@@ -132,25 +116,6 @@ namespace FEMaster.Form
             this.analyseMenuItem.Size = new System.Drawing.Size(292, 22);
             this.analyseMenuItem.Text = "&Run Analysis";
             this.analyseMenuItem.Click += new System.EventHandler(this.OnAnalyseClick);
-            // 
-            // toolStripSeparator2
-            // 
-            this.toolStripSeparator2.Name = "toolStripSeparator2";
-            this.toolStripSeparator2.Size = new System.Drawing.Size(289, 6);
-            // 
-            // bcDirectMenuItem
-            // 
-            this.bcDirectMenuItem.Name = "bcDirectMenuItem";
-            this.bcDirectMenuItem.Size = new System.Drawing.Size(292, 22);
-            this.bcDirectMenuItem.Text = "BC: &Direct Condensation (recommended)";
-            this.bcDirectMenuItem.Click += new System.EventHandler(this.OnBcMethodClick);
-            // 
-            // bcPenaltyMenuItem
-            // 
-            this.bcPenaltyMenuItem.Name = "bcPenaltyMenuItem";
-            this.bcPenaltyMenuItem.Size = new System.Drawing.Size(292, 22);
-            this.bcPenaltyMenuItem.Text = "BC: &Penalty Method";
-            this.bcPenaltyMenuItem.Click += new System.EventHandler(this.OnBcMethodClick);
             // 
             // toolStripSeparator4
             // 
@@ -185,14 +150,7 @@ namespace FEMaster.Form
             this.showDeformedMenuItem,
             this.showNodeNumbersMenuItem,
             this.showEdgesMenuItem,
-            this.toolStripSeparator3,
-            this.resultNoneMenuItem,
-            this.resultSigmaXMenuItem,
-            this.resultSigmaYMenuItem,
-            this.resultTauXYMenuItem,
-            this.resultEpsilonXMenuItem,
-            this.resultEpsilonYMenuItem,
-            this.resultGammaXYMenuItem});
+            this.toolStripSeparator3});
             this.showMenu.Name = "showMenu";
             this.showMenu.Size = new System.Drawing.Size(48, 20);
             this.showMenu.Text = "&Show";
@@ -237,55 +195,6 @@ namespace FEMaster.Form
             this.toolStripSeparator3.Name = "toolStripSeparator3";
             this.toolStripSeparator3.Size = new System.Drawing.Size(221, 6);
             // 
-            // resultNoneMenuItem
-            // 
-            this.resultNoneMenuItem.Name = "resultNoneMenuItem";
-            this.resultNoneMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultNoneMenuItem.Text = "&None";
-            this.resultNoneMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
-            // resultSigmaXMenuItem
-            // 
-            this.resultSigmaXMenuItem.Name = "resultSigmaXMenuItem";
-            this.resultSigmaXMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultSigmaXMenuItem.Text = "σ&x  (SigmaX)";
-            this.resultSigmaXMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
-            // resultSigmaYMenuItem
-            // 
-            this.resultSigmaYMenuItem.Name = "resultSigmaYMenuItem";
-            this.resultSigmaYMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultSigmaYMenuItem.Text = "σ&y  (SigmaY)";
-            this.resultSigmaYMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
-            // resultTauXYMenuItem
-            // 
-            this.resultTauXYMenuItem.Name = "resultTauXYMenuItem";
-            this.resultTauXYMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultTauXYMenuItem.Text = "τ&xy (TauXY)";
-            this.resultTauXYMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
-            // resultEpsilonXMenuItem
-            // 
-            this.resultEpsilonXMenuItem.Name = "resultEpsilonXMenuItem";
-            this.resultEpsilonXMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultEpsilonXMenuItem.Text = "ε&x  (EpsilonX)";
-            this.resultEpsilonXMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
-            // resultEpsilonYMenuItem
-            // 
-            this.resultEpsilonYMenuItem.Name = "resultEpsilonYMenuItem";
-            this.resultEpsilonYMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultEpsilonYMenuItem.Text = "ε&y  (EpsilonY)";
-            this.resultEpsilonYMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
-            // resultGammaXYMenuItem
-            // 
-            this.resultGammaXYMenuItem.Name = "resultGammaXYMenuItem";
-            this.resultGammaXYMenuItem.Size = new System.Drawing.Size(224, 22);
-            this.resultGammaXYMenuItem.Text = "γ&xy (GammaXY)";
-            this.resultGammaXYMenuItem.Click += new System.EventHandler(this.OnShowResultClick);
-            // 
             // resultsMenu
             // 
             this.resultsMenu.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
@@ -305,8 +214,6 @@ namespace FEMaster.Form
             // 
             // viewport
             // 
-            this.viewport.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(40)))), ((int)(((byte)(35)))));
-            this.viewport.Cursor = System.Windows.Forms.Cursors.Cross;
             this.viewport.Dock = System.Windows.Forms.DockStyle.Fill;
             this.viewport.Location = new System.Drawing.Point(0, 24);
             this.viewport.Name = "viewport";
@@ -318,8 +225,6 @@ namespace FEMaster.Form
             // 
             // statusStrip
             // 
-            this.statusStrip.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(45)))), ((int)(((byte)(45)))), ((int)(((byte)(48)))));
-            this.statusStrip.ForeColor = System.Drawing.Color.White;
             this.statusStrip.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.statusLabel,
             this.progressBar});
@@ -330,7 +235,6 @@ namespace FEMaster.Form
             // 
             // statusLabel
             // 
-            this.statusLabel.ForeColor = System.Drawing.Color.White;
             this.statusLabel.Name = "statusLabel";
             this.statusLabel.Size = new System.Drawing.Size(852, 17);
             this.statusLabel.Spring = true;
@@ -380,9 +284,6 @@ namespace FEMaster.Form
         private System.Windows.Forms.ToolStripMenuItem exitMenuItem;
         private System.Windows.Forms.ToolStripMenuItem analyseMenu;
         private System.Windows.Forms.ToolStripMenuItem analyseMenuItem;
-        private System.Windows.Forms.ToolStripSeparator toolStripSeparator2;
-        private System.Windows.Forms.ToolStripMenuItem bcDirectMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem bcPenaltyMenuItem;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator4;
         private System.Windows.Forms.ToolStripMenuItem defZoomMenuItem;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator5;
@@ -393,13 +294,6 @@ namespace FEMaster.Form
         private System.Windows.Forms.ToolStripMenuItem showNodeNumbersMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showEdgesMenuItem;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator3;
-        private System.Windows.Forms.ToolStripMenuItem resultNoneMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem resultSigmaXMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem resultSigmaYMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem resultTauXYMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem resultEpsilonXMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem resultEpsilonYMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem resultGammaXYMenuItem;
         private System.Windows.Forms.ToolStripMenuItem resultsMenu;
         private System.Windows.Forms.ToolStripMenuItem showReportMenuItem;
         private System.Windows.Forms.StatusStrip statusStrip;

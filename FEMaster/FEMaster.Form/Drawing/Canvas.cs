@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Drawing;
@@ -25,13 +25,14 @@ namespace FEMaster.Form.Drawing
 
         public int ViewKey { get; set; }
 
+        public Size ViewSize { get; set; }
+
         #endregion
 
         #region Properties
 
-        public float ScaleX => graphics.DpiX / 96.0f;
-
-        public float ScaleY => graphics.DpiY / 96.0f;
+        /// <summary>Size of symbols and text: 1 at 100% display scaling, 2 at 200%.</summary>
+        public float UiScale { get; set; } = 1;
 
         #endregion
 
