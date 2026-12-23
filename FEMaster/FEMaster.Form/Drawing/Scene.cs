@@ -41,6 +41,7 @@ namespace FEMaster.Form.Drawing
                 WorldToScreen = viewport.WorldToScreen,
                 ScreenToWorld = viewport.ScreenToWorld,
                 ViewSize = viewport.ClientSize,
+                UiScale = viewport.DeviceDpi / 96f,
                 ViewKey = HashCode.Combine(viewport.Width, viewport.Height, viewport.Zoom, viewport.TranslateX, viewport.TranslateY)
             });
         }

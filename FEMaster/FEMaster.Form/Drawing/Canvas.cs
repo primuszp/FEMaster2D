@@ -31,9 +31,8 @@ namespace FEMaster.Form.Drawing
 
         #region Properties
 
-        public float ScaleX => graphics.DpiX / 96.0f;
-
-        public float ScaleY => graphics.DpiY / 96.0f;
+        /// <summary>Size of symbols and text: 1 at 100% display scaling, 2 at 200%.</summary>
+        public float UiScale { get; set; } = 1;
 
         #endregion
 

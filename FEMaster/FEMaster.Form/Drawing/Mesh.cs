@@ -14,6 +14,7 @@ namespace FEMaster.Form.Drawing
 
         private Model model;
         private RasterLayer layer;
+        private float uiScale = 1;
         private object layerKey;
         private Model edgesOf;
         private (int A, int B)[] edges;
@@ -62,7 +63,7 @@ namespace FEMaster.Form.Drawing
                 if (canvas.ViewSize.Width < 1 || canvas.ViewSize.Height < 1) return;
 
                 // Everything the picture depends on; mouse movement alone changes none of it.
-                var key = (canvas.ViewKey, model, model.Deformations, SelectedNodes, SelectedElement,
+                var key = ((canvas.ViewKey, canvas.UiScale), model, model.Deformations, SelectedNodes, SelectedElement,
                     (ShowResult, DeformationZoom, ShowUndeformed, ShowDeformed, ShowNodeNumbers, ShowElementEdges));
                 if (!key.Equals(layerKey))
                 {
@@ -109,6 +110,7 @@ namespace FEMaster.Form.Drawing
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.ScaleTransform(uiScale = canvas.UiScale, uiScale);
                 if (SelectedElement >= 0) DrawSelectedElement(g);
                 DrawSupports(g);
                 DrawLoads(g);
@@ -159,7 +161,10 @@ namespace FEMaster.Form.Drawing
             foreach (var (a, b) in edges) layer.DrawLine(points[a], points[b], color);
         }
 
-        private bool IsVisible(PointF p) => p.X > -40 && p.Y > -40 && p.X < layer.Width + 40 && p.Y < layer.Height + 40;
+        // Position of a node for symbols and text, which are drawn enlarged by the display scaling.
+        private PointF SymbolAt(int node) => new PointF(NodeScreen[node].X / uiScale, NodeScreen[node].Y / uiScale);
+
+        private bool IsVisible(PointF p) => p.X > -40 && p.Y > -40 && p.X < layer.Width / uiScale + 40 && p.Y < layer.Height / uiScale + 40;
 
         // ── Hit testing ──────────────────────────────────────────────────────
 
@@ -215,7 +220,7 @@ namespace FEMaster.Form.Drawing
             {
                 foreach (var s in model.Supports)
                 {
-                    var p = NodeScreen[s.NodeNo - 1];
+                    var p = SymbolAt(s.NodeNo - 1);
                     if (!IsVisible(p)) continue;
                     g.FillEllipse(dot, p.X - 2.5f, p.Y - 2.5f, 5, 5);
                     if (!taken.Add(((int)p.X / 16, (int)p.Y / 16, s.RestraintX, s.RestraintY))) continue;
@@ -229,7 +234,7 @@ namespace FEMaster.Form.Drawing
         {
             foreach (var l in model.PointLoads)
             {
-                var p = NodeScreen[l.NodeNo - 1];
+                var p = SymbolAt(l.NodeNo - 1);
                 double size = Math.Sqrt(l.Fx * l.Fx + l.Fy * l.Fy);
                 if (size == 0 || !IsVisible(p)) continue;
                 var along = new PointF((float)(l.Fx / size), (float)(-l.Fy / size));
@@ -242,7 +247,7 @@ namespace FEMaster.Form.Drawing
         private void DrawSelectedElement(Graphics g)
         {
             var e = model.Elements[SelectedElement];
-            var pts = new[] { NodeScreen[e.Node1 - 1], NodeScreen[e.Node2 - 1], NodeScreen[e.Node3 - 1] };
+            var pts = new[] { SymbolAt(e.Node1 - 1), SymbolAt(e.Node2 - 1), SymbolAt(e.Node3 - 1) };
             using (var fill = new SolidBrush(Color.FromArgb(80, 255, 220, 0)))
             using (var pen  = new Pen(Color.Gold, 2f))
             {
@@ -255,7 +260,7 @@ namespace FEMaster.Form.Drawing
         {
             foreach (int i in SelectedNodes)
             {
-                var p = NodeScreen[i];
+                var p = SymbolAt(i);
                 if (!IsVisible(p)) continue;
                 g.FillRectangle(Brushes.Gold, p.X - 3, p.Y - 3, 6, 6);
                 g.DrawRectangle(Pens.Black, p.X - 3, p.Y - 3, 6, 6);
@@ -267,12 +272,12 @@ namespace FEMaster.Form.Drawing
             // One label per cell: overlapping numbers are unreadable and slow to draw.
             const int cellW = 26, cellH = 12;
             var taken = new HashSet<(int, int)>();
-            using (var font  = new Font("Segoe UI", 7.5f))
+            using (var font  = new Font("Segoe UI", 10, GraphicsUnit.Pixel))
             using (var brush = new SolidBrush(Theme.Highlight))
             {
                 for (int i = 0; i < model.NodesNo; i++)
                 {
-                    var pt = NodeScreen[i];
+                    var pt = SymbolAt(i);
                     if (!IsVisible(pt) || !taken.Add(((int)pt.X / cellW, (int)pt.Y / cellH))) continue;
                     g.DrawString(model.Nodes[i].NodeNo.ToString(), font, brush, new PointF(pt.X + 3, pt.Y + 2));
                 }
@@ -291,7 +296,7 @@ namespace FEMaster.Form.Drawing
                 using (var brush = new SolidBrush(Color.FromArgb(ColorMap.Scale[last - y * last / barH])))
                     g.FillRectangle(brush, x1, yTop + y, x2 - x1, 1);
 
-            using (var font = new Font("Segoe UI", 8.5f))
+            using (var font = new Font("Segoe UI", 11.3f, GraphicsUnit.Pixel))
             {
                 g.DrawString(Names.Of(ShowResult, model.ProblemType), font, Brushes.White, new PointF(x1 - 3, yTop - 24));
                 for (int i = 0; i <= 4; i++)

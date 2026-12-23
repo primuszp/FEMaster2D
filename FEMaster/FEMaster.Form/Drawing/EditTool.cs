@@ -29,7 +29,8 @@ namespace FEMaster.Form.Drawing
     /// </summary>
     public sealed partial class EditTool : Drawable, IMouseListener
     {
-        private const float HitRadius = 7;
+        private float UiScale => viewport.DeviceDpi / 96f;
+        private float HitRadius => 7 * UiScale;
         private const int CircleSides = 32;
 
         private readonly ModelEditor editor;
@@ -146,12 +147,12 @@ namespace FEMaster.Form.Drawing
 
         #region Coordinates
 
-        /// <summary>Grid spacing in model units: 1, 2 or 5 times a power of ten, at least 14 pixels.</summary>
+        /// <summary>Grid spacing in model units: 1, 2 or 5 times a power of ten, at least 14 pixels at 100% display scaling.</summary>
         public double GridStep
         {
             get
             {
-                double raw = 14 / viewport.Zoom, power = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+                double raw = 14 * UiScale / viewport.Zoom, power = Math.Pow(10, Math.Floor(Math.Log10(raw)));
                 foreach (int factor in new[] { 1, 2, 5 })
                     if (factor * power >= raw) return factor * power;
                 return 10 * power;
@@ -177,6 +178,19 @@ namespace FEMaster.Form.Drawing
         }
 
         private PointF ToScreen((double X, double Y) p) => viewport.WorldToScreen(new Point2D(p.X, p.Y));
+
+        // Position for symbols, lines and text, which are drawn enlarged by the display scaling.
+        private PointF ToSymbols((double X, double Y) p) => Unscaled(ToScreen(p));
+
+        private PointF Unscaled(PointF p) => new PointF(p.X / UiScale, p.Y / UiScale);
+
+        private Action<Graphics> Enlarged(Action<Graphics> draw) => g =>
+        {
+            var state = g.Save();
+            g.ScaleTransform(UiScale, UiScale);
+            draw(g);
+            g.Restore(state);
+        };
 
         private bool Near((double X, double Y) p, Point location)
         {
@@ -369,9 +383,9 @@ namespace FEMaster.Form.Drawing
         public override void Draw(Canvas canvas)
         {
             if (ShowGrid) canvas.GraphicsPipeline(TargetSpace.WorldSpace, -2, DrawGrid);
-            if (editor.Model.ProblemType == ProblemTypes.Axisymmetric) canvas.GraphicsPipeline(TargetSpace.WorldSpace, -1, DrawAxis);
-            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 1, DrawOutlines);
-            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 2, DrawConditions);
+            if (editor.Model.ProblemType == ProblemTypes.Axisymmetric) canvas.GraphicsPipeline(TargetSpace.WorldSpace, -1, Enlarged(DrawAxis));
+            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 1, Enlarged(DrawOutlines));
+            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 2, Enlarged(DrawConditions));
         }
 
         private void DrawGrid(Graphics g)
@@ -399,14 +413,14 @@ namespace FEMaster.Form.Drawing
         // Axis of revolution; nothing may be drawn on its left.
         private void DrawAxis(Graphics g)
         {
-            float x = Math.Clamp(ToScreen((0, 0)).X, -10, viewport.Width + 10);
+            float x = Math.Clamp(ToSymbols((0, 0)).X, -10, (viewport.Width / UiScale) + 10);
             using (var shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0)))
             using (var pen = new Pen(Theme.Highlight, 2) { DashStyle = DashStyle.DashDot })
             {
-                if (x > 0) g.FillRectangle(shade, 0, 0, x, viewport.Height);
-                g.DrawLine(pen, x, 0, x, viewport.Height);
+                if (x > 0) g.FillRectangle(shade, 0, 0, x, (viewport.Height / UiScale));
+                g.DrawLine(pen, x, 0, x, (viewport.Height / UiScale));
             }
-            Glyphs.Label(g, "axis of revolution", new PointF(x + 62, viewport.Height - 16), Theme.Highlight);
+            Glyphs.Label(g, "axis of revolution", new PointF(x + 62, (viewport.Height / UiScale) - 16), Theme.Highlight);
         }
 
         private void DrawOutlines(Graphics g)
@@ -419,7 +433,7 @@ namespace FEMaster.Form.Drawing
             {
                 for (int c = 0; c < editor.Model.Contours.Length; c++)
                 {
-                    var screen = editor.Model.Contours[c].Select(ToScreen).ToArray();
+                    var screen = editor.Model.Contours[c].Select(ToSymbols).ToArray();
                     g.DrawPolygon(c == SelectedContour ? selected : pen, screen);
                     foreach (var p in screen) g.FillRectangle(corner, p.X - 2, p.Y - 2, 4, 4);
                 }
@@ -429,7 +443,7 @@ namespace FEMaster.Form.Drawing
                     foreach (var layer in editor.Model.Layers)
                     {
                         foreach (var (a, b) in MeshGenerator.LinesInside(editor.Model.Contours, layer.Top))
-                            DrawDashed(g, border, ToScreen(a), ToScreen(b));
+                            DrawDashed(g, border, ToSymbols(a), ToSymbols(b));
                     }
                 }
 
@@ -437,9 +451,9 @@ namespace FEMaster.Form.Drawing
                 {
                     var target = Snap(cursor);
                     if (mode == EditMode.Polygon)
-                        DrawDashed(g, preview, points.Append(target).Select(ToScreen).ToArray());
+                        DrawDashed(g, preview, points.Append(target).Select(ToSymbols).ToArray());
                     else if (Shape(points[0], target) is { } shape)
-                        DrawDashed(g, preview, shape.Append(shape[0]).Select(ToScreen).ToArray());
+                        DrawDashed(g, preview, shape.Append(shape[0]).Select(ToSymbols).ToArray());
                 }
 
                 if (!isDragging) return;
@@ -447,10 +461,14 @@ namespace FEMaster.Form.Drawing
                 {
                     var c = editor.Model.Contours[d.Contour];
                     DrawDashed(g, preview,
-                        ToScreen(c[(d.Index + c.Length - 1) % c.Length]), ToScreen(Snap(cursor)), ToScreen(c[(d.Index + 1) % c.Length]));
+                        ToSymbols(c[(d.Index + c.Length - 1) % c.Length]), ToSymbols(Snap(cursor)), ToSymbols(c[(d.Index + 1) % c.Length]));
                 }
-                else if (draggedNode >= 0) g.DrawLine(preview, mesh.NodeScreen[draggedNode], cursor);
-                else g.DrawRectangle(preview, Box(pressed, cursor));
+                else if (draggedNode >= 0) g.DrawLine(preview, Unscaled(mesh.NodeScreen[draggedNode]), Unscaled(cursor));
+                else
+                {
+                    var box = Box(pressed, cursor);
+                    g.DrawRectangle(preview, box.X / UiScale, box.Y / UiScale, box.Width / UiScale, box.Height / UiScale);
+                }
             }
         }
 
@@ -461,8 +479,8 @@ namespace FEMaster.Form.Drawing
             {
                 PointF a = line[i - 1], b = line[i];
                 double dx = (double)b.X - a.X, dy = (double)b.Y - a.Y, from = 0, to = 1;
-                Limit(a.X, dx, viewport.Width);
-                Limit(a.Y, dy, viewport.Height);
+                Limit(a.X, dx, (viewport.Width / UiScale));
+                Limit(a.Y, dy, (viewport.Height / UiScale));
                 if (from < to) g.DrawLine(pen, (float)(a.X + from * dx), (float)(a.Y + from * dy), (float)(a.X + to * dx), (float)(a.Y + to * dy));
 
                 void Limit(double start, double delta, double size)
