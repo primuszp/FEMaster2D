@@ -24,6 +24,13 @@ and remove the slow assembly, solver and drawing code.
 - `Condition`: a support, force or pressure on an outline edge or point. It is turned into nodal values when solving,
   so it does not depend on the mesh. Imported meshes have no outline; there the same tools write to the nodes.
 
-**Non-goals:** curved elements, several materials, DXF import.
+**Third step: six-node elements and a second wheel**
+- `QuadraticElements`: the nodes in the middle of the sides are made by the solver (`SolverMesh`) and never stored,
+  so editing, meshing, drawing and files did not change. Sides stay straight.
+- Results are kept at the three corners of every element, taken at inner points and extended to the corners.
+- `WheelSpacing`: the axisymmetric solution is added to itself around the second center, in the vertical plane
+  through both. It needs level layers without holes; anything else is reported as an error.
+
+**Non-goals:** curved elements, DXF import.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.

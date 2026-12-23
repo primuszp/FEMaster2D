@@ -11,12 +11,18 @@ namespace FEMaster.Form
         private static readonly string[] Axisymmetric =
             { "No result", "σr (radial)", "σz (axial)", "τrz", "σθ (hoop)", "von Mises stress", "εr (radial)", "εz (axial)", "γrz", "εθ (hoop)", "ur", "uz", "Displacement" };
 
+        // In the plane through the centers of two wheels
+        private static readonly string[] TwoWheels =
+            { "No result", "σx (along axle)", "σz (vertical)", "τxz", "σy (across)", "von Mises stress", "εx (along axle)", "εz (vertical)", "γxz", "εy (across)", "ux", "uz", "Displacement" };
+
         /// <summary>Names in the order of <see cref="ResultType"/>.</summary>
-        public static string[] Results(ProblemTypes type) => type == ProblemTypes.Axisymmetric ? Axisymmetric : Plane;
+        public static string[] Results(Model m)
+            => m.HasTwoWheels ? TwoWheels : m.ProblemType == ProblemTypes.Axisymmetric ? Axisymmetric : Plane;
 
-        public static string Of(ResultType result, ProblemTypes type) => Results(type)[(int)result];
+        public static string Of(ResultType result, Model m) => Results(m)[(int)result];
 
-        public static (string X, string Y) Axes(ProblemTypes type) => type == ProblemTypes.Axisymmetric ? ("r", "z") : ("x", "y");
+        public static (string X, string Y) Axes(Model m)
+            => m.HasTwoWheels ? ("x", "z") : m.ProblemType == ProblemTypes.Axisymmetric ? ("r", "z") : ("x", "y");
 
         public static string Of(ProblemTypes type) => type switch
         {
@@ -25,9 +31,9 @@ namespace FEMaster.Form
             _ => "Axisymmetric"
         };
 
-        public static string Of(Condition c, ProblemTypes type)
+        public static string Of(Condition c, Model m)
         {
-            var (x, y) = Axes(type);
+            var (x, y) = Axes(m);
             string value = c.Kind switch
             {
                 ConditionKind.Pressure => $"Pressure {c.X:G5}",

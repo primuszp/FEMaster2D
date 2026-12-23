@@ -156,10 +156,11 @@ namespace FEMaster.Form.Drawing
         private void DrawConditions(Graphics g)
         {
             foreach (var c in editor.Model.Conditions) DrawCondition(g, editor.Model.Contours, c, c == SelectedCondition);
+            if (editor.Model.HasTwoWheels) DrawSecondWheel(g);
             if (hover == null) return;
 
             DrawCondition(g, Outlines, hover, true);
-            var (x, y) = Names.Axes(editor.Model.ProblemType);
+            var (x, y) = Names.Axes(editor.Model);
             string action = hover.Kind switch
             {
                 ConditionKind.Force => "Click to set the force",
@@ -169,6 +170,25 @@ namespace FEMaster.Form.Drawing
                 _ => hover.X != 0 && hover.Y != 0 ? "Click to fix" : "Click to fix in " + (hover.X != 0 ? x : y)
             };
             Glyphs.Label(g, action, new PointF(cursor.X / UiScale, cursor.Y / UiScale + 56), Theme.Highlight);
+        }
+
+        // The loads on level edges, repeated around the center of the second wheel.
+        private void DrawSecondWheel(Graphics g)
+        {
+            double center = editor.Model.WheelSpacing;
+            foreach (var c in editor.Model.Conditions)
+            {
+                var outline = editor.Model.Contours[c.Contour];
+                var (a, b) = (outline[c.First], outline[(c.First + 1) % outline.Length]);
+                if (!IsLoad(c) || c.Count != 1 || a.Y != b.Y) continue;
+
+                double inner = Math.Min(a.X, b.X), outer = Math.Max(a.X, b.X);
+                var parts = inner == 0 ? new[] { (From: center - outer, To: center + outer) }
+                    : new[] { (From: center - outer, To: center - inner), (From: center + inner, To: center + outer) };
+                // a triangle below the edge tells the drawing where the ground is
+                foreach (var (from, to) in parts)
+                    DrawCondition(g, new[] { new[] { (to, a.Y), (from, a.Y), (center, a.Y - outer) } }, c with { Contour = 0, First = 0 }, false);
+            }
         }
 
         private void DrawCondition(Graphics g, (double X, double Y)[][] outlines, Condition c, bool highlight)

@@ -298,7 +298,7 @@ namespace FEMaster.Form.Drawing
 
             using (var font = new Font("Segoe UI", 11.3f, GraphicsUnit.Pixel))
             {
-                g.DrawString(Names.Of(ShowResult, model.ProblemType), font, Brushes.White, new PointF(x1 - 3, yTop - 24));
+                g.DrawString(Names.Of(ShowResult, model), font, Brushes.White, new PointF(x1 - 3, yTop - 24));
                 for (int i = 0; i <= 4; i++)
                 {
                     int y = yTop + barH * i / 4;
