@@ -4,7 +4,7 @@ using System.Drawing.Drawing2D;
 
 namespace FEMaster.Form.Drawing
 {
-    /// <summary>Symbols of supports and loads, in screen coordinates.</summary>
+    /// <summary>Symbols of supports and loads, in screen coordinates of a display without scaling.</summary>
     internal static class Glyphs
     {
         public static PointF Along(PointF p, PointF direction, float distance)
@@ -82,7 +82,7 @@ namespace FEMaster.Form.Drawing
 
         public static void Label(Graphics g, string text, PointF center, Color color)
         {
-            using (var font = new Font("Segoe UI", 8.5f))
+            using (var font = new Font("Segoe UI", 11.3f, GraphicsUnit.Pixel))
             using (var back = new SolidBrush(Color.FromArgb(200, Theme.Panel)))
             using (var brush = new SolidBrush(color))
             {

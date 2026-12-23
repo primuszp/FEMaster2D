@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -17,6 +18,8 @@ namespace FEMaster.Form
         private PropertyGrid propertyGrid;
         private ToolStripDropDownButton resultButton;
         private ToolStripButton[] modeButtons;
+        private ToolStrip toolBar;
+        private readonly List<(ToolStripItem Item, Func<int, Bitmap> Draw)> icons = new List<(ToolStripItem, Func<int, Bitmap>)>();
         private ListBox conditionList;
         private ToolStripItem undoItem, redoItem, meshItem;
         private string fileName;
@@ -42,6 +45,7 @@ namespace FEMaster.Form
 
             BuildMenus();
             BuildToolbar();
+            ScaleBars();
 
             propertyGrid = new PropertyGrid { Dock = DockStyle.Fill, ToolbarVisible = false, PropertySort = PropertySort.Categorized };
             Theme.Apply(propertyGrid);
@@ -127,10 +131,9 @@ namespace FEMaster.Form
 
         private void BuildToolbar()
         {
-            int size = LogicalToDeviceUnits(26);
-            var bar = new ToolStrip
+            var bar = toolBar = new ToolStrip
             {
-                GripStyle = ToolStripGripStyle.Hidden, Renderer = new ThemeRenderer(), ImageScalingSize = new Size(size, size), Padding = new Padding(6, 3, 6, 3)
+                GripStyle = ToolStripGripStyle.Hidden, Renderer = new ThemeRenderer(), Padding = new Padding(6, 3, 6, 3)
             };
 
             Add("New", Icons.New, "New project: problem type and material (Ctrl+N)", NewFile);
@@ -156,21 +159,21 @@ namespace FEMaster.Form
                 ModeButton(EditMode.Pressure, "Pressure", "Pressure at right angles to an edge. Point at the edge and click.")
             };
             bar.Items.AddRange(modeButtons.Take(4).ToArray());
-            var snap = new ToolStripButton("Snap", Icons.Snap(size)) { Checked = true, CheckOnClick = true, ToolTipText = "Snap to the grid" };
+            var snap = new ToolStripButton("Snap") { Checked = true, CheckOnClick = true, ToolTipText = "Snap to the grid" };
             snap.CheckedChanged += (s, e) => editTool.SnapToGrid = snap.Checked;
-            bar.Items.Add(snap);
+            bar.Items.Add(WithIcon(snap, Icons.Snap));
             bar.Items.Add(new ToolStripSeparator());
             bar.Items.AddRange(modeButtons.Skip(4).ToArray());
             bar.Items.Add(new ToolStripSeparator());
 
-            bar.Items.Add(new ToolStripButton("Mesh", Icons.Mesh(size), (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" });
-            bar.Items.Add(new ToolStripButton("Run", Icons.Symbol(Icons.Run, size, Theme.Support), (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" });
+            bar.Items.Add(WithIcon(new ToolStripButton("Mesh", null, (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" }, Icons.Mesh));
+            bar.Items.Add(WithIcon(new ToolStripButton("Run", null, (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" }, size => Icons.Symbol(Icons.Run, size, Theme.Support)));
             Add("Fit", Icons.Fit, "Zoom to fit (Ctrl+0)", FitToView);
             bar.Items.Add(new ToolStripSeparator());
 
             resultButton = new ToolStripDropDownButton
             {
-                ToolTipText = "Displayed result", AutoSize = false, Width = LogicalToDeviceUnits(165), TextAlign = ContentAlignment.MiddleLeft
+                ToolTipText = "Displayed result", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft
             };
             foreach (ResultType type in Enum.GetValues(typeof(ResultType)))
                 resultButton.DropDownItems.Add(new ToolStripMenuItem("", null, OnShowResultClick) { Tag = type });
@@ -182,10 +185,37 @@ namespace FEMaster.Form
             Controls.SetChildIndex(bar, Controls.GetChildIndex(menuStrip)); // docks right below the menu
 
             void Add(string text, char symbol, string tip, Action run)
-                => bar.Items.Add(new ToolStripButton(text, Icons.Symbol(symbol, size), (s, e) => run()) { ToolTipText = tip });
+                => bar.Items.Add(WithIcon(new ToolStripButton(text, null, (s, e) => run()) { ToolTipText = tip }, size => Icons.Symbol(symbol, size)));
 
             ToolStripButton ModeButton(EditMode mode, string text, string tip)
-                => new ToolStripButton(text, Icons.Mode(mode, size), (s, e) => PickTool(mode)) { Tag = mode, ToolTipText = tip };
+                => WithIcon(new ToolStripButton(text, null, (s, e) => PickTool(mode)) { Tag = mode, ToolTipText = tip }, size => Icons.Mode(mode, size));
+
+            ToolStripButton WithIcon(ToolStripButton button, Func<int, Bitmap> draw)
+            {
+                icons.Add((button, draw));
+                return button;
+            }
+        }
+
+        // Windows Forms enlarges the panels when the display scaling changes, but not the bars.
+        private void ScaleBars()
+        {
+            int size = LogicalToDeviceUnits(26);
+            menuStrip.Font = statusStrip.Font = toolBar.Font = Font;
+            toolBar.ImageScalingSize = new Size(size, size);
+            foreach (var (item, draw) in icons)
+            {
+                var old = item.Image;
+                item.Image = draw(size);
+                old?.Dispose();
+            }
+            resultButton.Size = new Size(LogicalToDeviceUnits(165), LogicalToDeviceUnits(40));
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            ScaleBars();
         }
 
         // Support and force tools act on selected nodes at once; otherwise the next click picks the edge.

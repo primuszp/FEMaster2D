@@ -65,7 +65,7 @@ namespace FEMaster.Form.Drawing
                     for (int i = 0; i < outlines[c].Length; i++)
                         if (Near(outlines[c][i], location) && IsCorner(outlines[c], i)) return new Condition(kind, c, i, 0, x, y);
 
-            double best = HitRadius + 3;
+            double best = HitRadius + 3 * UiScale;
             Condition found = null;
             for (int c = 0; c < outlines.Length; c++)
             {
@@ -168,7 +168,7 @@ namespace FEMaster.Form.Drawing
                 _ when IsPlaced(hover) => "Click to remove the support",
                 _ => hover.X != 0 && hover.Y != 0 ? "Click to fix" : "Click to fix in " + (hover.X != 0 ? x : y)
             };
-            Glyphs.Label(g, action, new PointF(cursor.X, cursor.Y + 56), Theme.Highlight);
+            Glyphs.Label(g, action, new PointF(cursor.X / UiScale, cursor.Y / UiScale + 56), Theme.Highlight);
         }
 
         private void DrawCondition(Graphics g, (double X, double Y)[][] outlines, Condition c, bool highlight)
@@ -176,12 +176,12 @@ namespace FEMaster.Form.Drawing
             var outline = outlines[c.Contour];
             var color = IsLoad(c) ? Theme.Load : Theme.Support;
             var stations = c.IsPoint
-                ? new List<(PointF P, PointF Out)> { (ToScreen(outline[c.First]), OutwardAt(outlines, outline[c.First], c)) }
+                ? new List<(PointF P, PointF Out)> { (ToSymbols(outline[c.First]), OutwardAt(outlines, outline[c.First], c)) }
                 : Stations(outlines, c);
 
             if (!c.IsPoint)
                 using (var line = new Pen(highlight ? Theme.Highlight : color, highlight ? 4 : 2.4f))
-                    g.DrawLines(line, Enumerable.Range(c.First, c.Count + 1).Select(i => ToScreen(outline[i % outline.Length])).ToArray());
+                    g.DrawLines(line, Enumerable.Range(c.First, c.Count + 1).Select(i => ToSymbols(outline[i % outline.Length])).ToArray());
             else if (highlight)
                 using (var ring = new Pen(Theme.Highlight, 2.5f))
                     g.DrawEllipse(ring, stations[0].P.X - 8, stations[0].P.Y - 8, 16, 16);
@@ -194,7 +194,7 @@ namespace FEMaster.Form.Drawing
                         for (int i = c.First; i < c.First + c.Count; i++)
                         {
                             var (a, b) = (outline[i % outline.Length], outline[(i + 1) % outline.Length]);
-                            Glyphs.Ground(g, ToScreen(a), ToScreen(b), Outward(outlines, a, b), color);
+                            Glyphs.Ground(g, ToSymbols(a), ToSymbols(b), Outward(outlines, a, b), color);
                         }
                     break;
 
@@ -249,7 +249,7 @@ namespace FEMaster.Form.Drawing
             var edges = Enumerable.Range(c.First, c.Count).Select(i =>
             {
                 var (a, b) = (outline[i % outline.Length], outline[(i + 1) % outline.Length]);
-                PointF p = ToScreen(a), q = ToScreen(b);
+                PointF p = ToSymbols(a), q = ToSymbols(b);
                 double dx = q.X - p.X, dy = q.Y - p.Y;
                 return (P: p, Q: q, Length: Math.Sqrt(dx * dx + dy * dy), Out: Outward(outlines, a, b));
             }).ToList();
