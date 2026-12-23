@@ -14,6 +14,7 @@ namespace FEMaster.Core
         EpsilonZ,
         Ux,
         Uy,
-        Displacement
+        Displacement,
+        Temperature
     }
 }

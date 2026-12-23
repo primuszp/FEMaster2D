@@ -66,6 +66,15 @@ namespace FEMaster.Form
                         foreach (int x in new[] { 6, 16, 26 }) Glyphs.Arrow(g, new PointF(x, 5), down, 15, Theme.Load);
                         using (var red = new Pen(Theme.Load, 1.8f)) g.DrawLine(red, 5, 5, 27, 5);
                         break;
+                    case EditMode.Temperature:
+                        g.FillRectangle(fill, 4, 20, 24, 8);
+                        using (var warm = new Pen(Theme.Heat, 2.4f)) g.DrawLine(warm, 4, 20, 28, 20);
+                        using (var warm = new SolidBrush(Theme.Heat))
+                        {
+                            g.FillRectangle(warm, 14.5f, 3, 3, 10);
+                            g.FillEllipse(warm, 12, 10, 8, 8);
+                        }
+                        break;
                     case EditMode.Infinite:
                         g.FillRectangle(fill, 4, 4, 24, 9);
                         foreach (int x in new[] { 6, 16, 26 }) Glyphs.Arrow(g, new PointF(x, 14), down, 14, Theme.Support);

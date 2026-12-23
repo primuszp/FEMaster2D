@@ -12,7 +12,10 @@ namespace FEMaster.Core
         Pressure,
 
         /// <summary>The ground goes on to infinity beyond the edge; X is 1.</summary>
-        Infinite
+        Infinite,
+
+        /// <summary>X is the temperature of the edge; Y is 1, because 0 degrees is a value too.</summary>
+        Temperature
     }
 
     /// <summary>

@@ -668,16 +668,196 @@ namespace FEMaster.Tests
             Assert.Throws<InvalidOperationException>(() => new Model { Layers = new[] { new Layer(0, 1, 0) { Relaxation = terms } } }.ValidateMaterial());
         }
 
+        private static Condition Warm(int edge, double temperature) => On(edge, ConditionKind.Temperature, temperature, 1);
+
+        private static Model Heated(bool quadratic, ProblemTypes type, (double, double)[] shape, double size, params Condition[] conditions)
+        {
+            var m = Meshed(size, shape);
+            (m.QuadraticElements, m.ProblemType, m.Conditions, m.YoungModulus, m.PoissonRatio) = (quadratic, type, conditions, 1000, 0.3);
+            m.Thermal = new Thermal(2, 0, 1e-3, 0, 0, 0);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStrain, false)]
+        [InlineData(ProblemTypes.Axisymmetric, false)]
+        [InlineData(ProblemTypes.PlaneStress, true)]
+        [InlineData(ProblemTypes.PlaneStrain, true)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void EvenlyHeatedBodyExpandsExactly(ProblemTypes type, bool quadratic)
+        {
+            // from 10 to 30 degrees on two edges; no heat leaves through the others
+            var m = Heated(quadratic, type, Rect(0, 0, 4, 3), 0.8, Warm(2, 30), Warm(1, 30), On(0, ConditionKind.Support, 0, 1), On(3, ConditionKind.Support, 1));
+            m.InitialTemperature = 10;
+            m.Analyse();
+
+            bool plane = type == ProblemTypes.PlaneStrain; // held between two walls in the third direction
+            double strain = 0.02 * (plane ? 1.3 : 1);
+            for (int i = 0; i < m.NodesNo; i++)
+            {
+                Assert.Equal(30, m.Temperatures[i], 9);
+                Assert.Equal(strain * m.Nodes[i].X, m.GetDeformationX(i), 9);
+                Assert.Equal(strain * m.Nodes[i].Y, m.GetDeformationY(i), 9);
+            }
+            for (int i = 0; i < m.ElementsNo * 3; i++)
+            {
+                foreach (int k in new[] { 0, 1, 2 }) Assert.Equal(0, m.CornerStresses[i * 4 + k], 7);
+                Assert.Equal(plane ? -20 : 0, m.CornerStresses[i * 4 + 3], 7);
+                Assert.Equal(strain, m.CornerStrains[i * 4], 9);
+                Assert.Equal(plane ? 0 : 0.02, m.CornerStrains[i * 4 + 3], 9);
+            }
+        }
+
+        [Fact]
+        public void HotTubeAgreesWithTimoshenko()
+        {
+            // steady heat flow from the hot inside to the outside, ends held
+            const double a = 1, b = 3, hot = 50;
+            var m = Heated(true, ProblemTypes.Axisymmetric, Rect(a, 0, b, 0.5), 0.1, Warm(3, hot), Warm(1, 0),
+                On(0, ConditionKind.Support, 0, 1), On(2, ConditionKind.Support, 0, 1));
+            m.Analyse();
+
+            double log = Math.Log(b / a), scale = 1000 * 1e-3 * hot / (2 * 0.7 * log), ring = a * a / (b * b - a * a) * log;
+            double[] radial = m.GetCornerValues(ResultType.SigmaX, out _, out _), hoop = m.GetCornerValues(ResultType.SigmaZ, out _, out _);
+            for (int i = 0; i < radial.Length; i++)
+            {
+                var e = m.Elements[i / 3];
+                int n = new[] { e.Node1, e.Node2, e.Node3 }[i % 3] - 1;
+                double r = m.Nodes[n].X, fall = Math.Log(b / r);
+                Assert.InRange(m.Temperatures[n] - hot * fall / log, -0.003 * hot, 0.003 * hot);
+                Assert.InRange(radial[i] - scale * (-fall - ring * (1 - b * b / (r * r))), -0.02 * scale, 0.02 * scale);
+                Assert.InRange(hoop[i] - scale * (1 - fall - ring * (1 + b * b / (r * r))), -0.02 * scale, 0.02 * scale);
+            }
+        }
+
+        [Fact]
+        public void TemperatureFallsMoreInTheLayerThatConductsLess()
+        {
+            var m = new Model
+            {
+                MeshSize = 1, Contours = new[] { Rect(0, 0, 4, 10) }, Conditions = new[] { Warm(2, 50), Warm(0, 0), On(0, ConditionKind.Support, 1, 1) },
+                Thermal = new Thermal(3, 0, 0, 0, 0, 0), Layers = new[] { new Layer(6, 100, 0.3) { Thermal = new Thermal(1, 0, 0, 0, 0, 0) } }
+            };
+            MeshGenerator.Generate(m);
+            m.Analyse();
+            double flow = 50 / (4 / 3.0 + 6); // resistances in series
+            for (int i = 0; i < m.NodesNo; i++)
+                Assert.Equal(Math.Min(flow * m.Nodes[i].Y, 50 - flow * (10 - m.Nodes[i].Y) / 3), m.Temperatures[i], 8);
+
+            m.Layers = new[] { new Layer(6, 100, 0.3) };
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+        }
+
+        // Temperature at the insulated end of a slab of thickness 1 and diffusivity 1 whose other side jumps from 0 to 1.
+        private static double SlabEnd(double t)
+        {
+            if (t < 0.005) return 0;
+            double sum = 0;
+            for (int n = 0; n < 60; n++)
+                sum += (n % 2 == 0 ? 1 : -1) * Math.Exp(-(2 * n + 1) * (2 * n + 1) * Math.PI * Math.PI * t / 4) / (2 * n + 1);
+            return 1 - 4 / Math.PI * sum;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StressOfAHeatingViscoelasticSlabAgreesWithTheory(bool quadratic)
+        {
+            // Held sideways, free upwards, no Poisson effect: every point is on its own, so its stress is one integral over time.
+            const double rise = 40, share = 0.9, time = 1, e = 1000, alpha = 1e-3;
+            var m = Heated(quadratic, ProblemTypes.PlaneStress, Rect(0, 0, 0.3, 1), 0.05, Warm(2, rise),
+                On(0, ConditionKind.Support, 1, 1), On(1, ConditionKind.Support, 1), On(3, ConditionKind.Support, 1));
+            m.PoissonRatio = 0;
+            m.Thermal = new Thermal(3, 3, alpha, 2, 100, 0);
+            m.Relaxation = new[] { new PronyTerm(share, time) };
+            m.AnalysisTime = 1.5;
+            m.Analyse();
+
+            double Exact(double end)
+            {
+                const int n = 3000;
+                double own = 0, stress = 0, before = 0, memory = 0;
+                for (int i = 1; i <= n; i++)
+                {
+                    double now = rise * SlabEnd(end * i / n), mean = (now + before) / 2;
+                    own = end / n / m.Thermal.Shift(mean);
+                    double change = -e * alpha * (now - before);
+                    memory = memory * Math.Exp(-own / time) + share * change * Math.Exp(-own / time / 2);
+                    stress += (1 - share) * change;
+                    before = now;
+                }
+                return stress + memory;
+            }
+            int corner = Enumerable.Range(0, m.ElementsNo * 3).First(i =>
+            {
+                var el = m.Elements[i / 3];
+                return m.Nodes[new[] { el.Node1, el.Node2, el.Node3 }[i % 3] - 1].Y == 0;
+            });
+            int node = NodesWhere(m, n => n.Y == 0)[0];
+            double largest = 0;
+            for (int s = 0; s < m.TimeSteps.Length; s += 4)
+            {
+                m.ShowTimeStep(s);
+                double t = m.TimeSteps[s].Time, exact = t == 0 ? 0 : Exact(t);
+                largest = Math.Max(largest, Math.Abs(exact));
+                Assert.InRange(m.Temperatures[node] - rise * SlabEnd(t), -0.01 * rise, 0.01 * rise);
+                Assert.InRange(m.GetCornerValues(ResultType.SigmaX, out _, out _)[corner] - exact, -0.15, 0.15);
+            }
+            Assert.InRange(largest, 15, 25); // 40 without relaxation, so the limit above is 1%
+        }
+
+        [Fact]
+        public void WarmMaterialCreepsFaster()
+        {
+            Model Bar(double temperature, double time)
+            {
+                var m = Heated(true, ProblemTypes.PlaneStrain, Rect(0, 0, 2, 2), 0.7, On(0, ConditionKind.Support, 1, 1), On(2, ConditionKind.Pressure, 5));
+                m.InitialTemperature = temperature;
+                m.Thermal = new Thermal(0, 0, 1e-3, 10, 100, 20);
+                m.Relaxation = new[] { new PronyTerm(0.8, time) };
+                m.AnalysisTime = 5;
+                m.Analyse();
+                return m;
+            }
+            Model warm = Bar(45, 2), same = Bar(20, 2 * Math.Pow(10, -10 * 25 / 125.0)), cold = Bar(-5, 2);
+            for (int i = 0; i < warm.Deformations.Length; i++) Assert.Equal(same.Deformations[i], warm.Deformations[i], 10);
+            Assert.True(cold.TimeSteps[^1].LargestDisplacement < 0.5 * warm.TimeSteps[^1].LargestDisplacement);
+            Assert.Throws<InvalidOperationException>(() => Bar(-80, 2)); // the WLF equation ends here
+        }
+
+        [Fact]
+        public void TwoWheelsAllowTemperatureInDepthOnly()
+        {
+            var m = Sample("pavement-viscoelastic");
+            m.WheelSpacing = 360;
+            m.AnalysisTime = 0.01;
+            m.Thermal = new Thermal(1, 0, 0, 10, 100, 20);
+            m.InitialTemperature = 20;
+            m.Layers = m.Layers.Select(l => l with { Thermal = new Thermal(1, 0, 0, 0, 0, 0) }).ToArray();
+            m.Conditions = m.Conditions.Append(Warm(3, 40)).Append(Warm(2, 40)).Append(Warm(0, 20)).ToArray();
+            m.Analyse();
+            Assert.Equal(40, m.Temperatures.Max(), 9);
+
+            m.Thermal = m.Thermal with { Expansion = 1e-5 };
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+            m.Thermal = m.Thermal with { Expansion = 0 };
+            m.Conditions = m.Conditions.Append(Warm(1, 20)).ToArray();
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+        }
+
         [Fact]
         public void ElementTypeAndWheelsAreSaved()
         {
             var m = Meshed(2, Rect(0, 0, 10, 10));
             m.QuadraticElements = true;
             m.WheelSpacing = 3.5;
+            m.InitialTemperature = -4.5;
+            m.Thermal = new Thermal(1.2, 2.3e6, 2.5e-5, 19, 92.5, 20);
             m.AnalysisTime = 12.5;
             m.LoadDuration = 0.75;
             m.Relaxation = new[] { new PronyTerm(0.3, 0.02), new PronyTerm(0.25, 40) };
-            m.Layers = new[] { new Layer(0.5, 10, 0.3), new Layer(0.25, 5, 0.3) { Relaxation = new[] { new PronyTerm(0.5, 3) } } };
+            m.Layers = new[] { new Layer(0.5, 10, 0.3), new Layer(0.25, 5, 0.3) { Thermal = new Thermal(3, 0, 0, 0, 0, 0), Relaxation = new[] { new PronyTerm(0.5, 3) } } };
             m.AsphaltFatigue = new FatigueLaw(1.5e-7, 3.25);
             m.SubgradeFatigue = new FatigueLaw(2, 4);
             var text = new StringWriter();
@@ -685,6 +865,10 @@ namespace FEMaster.Tests
             var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
             Assert.True(back.QuadraticElements);
             Assert.Equal(3.5, back.WheelSpacing);
+            Assert.Equal(-4.5, back.InitialTemperature);
+            Assert.Equal(m.Thermal, back.Thermal);
+            Assert.Equal(default, back.Layers[0].Thermal);
+            Assert.Equal(m.Layers[1].Thermal, back.Layers[1].Thermal);
             Assert.Equal((12.5, 0.75), (back.AnalysisTime, back.LoadDuration));
             Assert.Equal(m.Relaxation, back.Relaxation);
             Assert.Empty(back.Layers[0].Relaxation);

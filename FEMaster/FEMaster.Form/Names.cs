@@ -7,13 +7,13 @@ namespace FEMaster.Form
     internal static class Names
     {
         private static readonly string[] Plane =
-            { "No result", "σx", "σy", "τxy", "σz (out of plane)", "von Mises stress", "εx", "εy", "γxy", "εz (out of plane)", "ux", "uy", "Displacement" };
+            { "No result", "σx", "σy", "τxy", "σz (out of plane)", "von Mises stress", "εx", "εy", "γxy", "εz (out of plane)", "ux", "uy", "Displacement", "Temperature" };
         private static readonly string[] Axisymmetric =
-            { "No result", "σr (radial)", "σz (axial)", "τrz", "σθ (hoop)", "von Mises stress", "εr (radial)", "εz (axial)", "γrz", "εθ (hoop)", "ur", "uz", "Displacement" };
+            { "No result", "σr (radial)", "σz (axial)", "τrz", "σθ (hoop)", "von Mises stress", "εr (radial)", "εz (axial)", "γrz", "εθ (hoop)", "ur", "uz", "Displacement", "Temperature" };
 
         // In the plane through the centers of two wheels
         private static readonly string[] TwoWheels =
-            { "No result", "σx (along axle)", "σz (vertical)", "τxz", "σy (across)", "von Mises stress", "εx (along axle)", "εz (vertical)", "γxz", "εy (across)", "ux", "uz", "Displacement" };
+            { "No result", "σx (along axle)", "σz (vertical)", "τxz", "σy (across)", "von Mises stress", "εx (along axle)", "εz (vertical)", "γxz", "εy (across)", "ux", "uz", "Displacement", "Temperature" };
 
         /// <summary>Names in the order of <see cref="ResultType"/>.</summary>
         public static string[] Results(Model m)
@@ -38,6 +38,7 @@ namespace FEMaster.Form
             {
                 ConditionKind.Pressure => $"Pressure {c.X:G5}",
                 ConditionKind.Infinite => "Infinite",
+                ConditionKind.Temperature => $"Temperature {c.X:G5}",
                 ConditionKind.Force => "Force " + string.Join(", ",
                     new[] { (Name: x, Value: c.X), (Name: y, Value: c.Y) }.Where(f => f.Value != 0).Select(f => $"{f.Name}: {f.Value:G5}")),
                 _ => c.X != 0 && c.Y != 0 ? "Fixed" : "Fixed in " + (c.X != 0 ? x : y)
