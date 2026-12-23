@@ -1,18 +1,14 @@
-﻿namespace FEMaster.Core
+namespace FEMaster.Core
 {
     public class TriangleElement
     {
-        public int ElementNo { get; set; }
+        public int ElementNo { get; }
 
-        public int Node1 { get; set; }
+        public int Node1 { get; }
 
-        public int Node2 { get; set; }
+        public int Node2 { get; }
 
-        public int Node3 { get; set; }
-
-        public double[] Strains = new double[3];
-
-        public double[] Stresses = new double[3];
+        public int Node3 { get; }
 
         public TriangleElement(int n, int node1, int node2, int node3)
         {

@@ -1,0 +1,43 @@
+using System.Linq;
+using FEMaster.Core;
+
+namespace FEMaster.Form
+{
+    /// <summary>Display names that depend on the problem type.</summary>
+    internal static class Names
+    {
+        private static readonly string[] Plane =
+            { "No result", "σx", "σy", "τxy", "σz (out of plane)", "von Mises stress", "εx", "εy", "γxy", "εz (out of plane)", "ux", "uy", "Displacement" };
+        private static readonly string[] Axisymmetric =
+            { "No result", "σr (radial)", "σz (axial)", "τrz", "σθ (hoop)", "von Mises stress", "εr (radial)", "εz (axial)", "γrz", "εθ (hoop)", "ur", "uz", "Displacement" };
+
+        /// <summary>Names in the order of <see cref="ResultType"/>.</summary>
+        public static string[] Results(ProblemTypes type) => type == ProblemTypes.Axisymmetric ? Axisymmetric : Plane;
+
+        public static string Of(ResultType result, ProblemTypes type) => Results(type)[(int)result];
+
+        public static (string X, string Y) Axes(ProblemTypes type) => type == ProblemTypes.Axisymmetric ? ("r", "z") : ("x", "y");
+
+        public static string Of(ProblemTypes type) => type switch
+        {
+            ProblemTypes.PlaneStress => "Plane stress",
+            ProblemTypes.PlaneStrain => "Plane strain",
+            _ => "Axisymmetric"
+        };
+
+        public static string Of(Condition c, ProblemTypes type)
+        {
+            var (x, y) = Axes(type);
+            string value = c.Kind switch
+            {
+                ConditionKind.Pressure => $"Pressure {c.X:G5}",
+                ConditionKind.Infinite => "Infinite",
+                ConditionKind.Force => "Force " + string.Join(", ",
+                    new[] { (Name: x, Value: c.X), (Name: y, Value: c.Y) }.Where(f => f.Value != 0).Select(f => $"{f.Name}: {f.Value:G5}")),
+                _ => c.X != 0 && c.Y != 0 ? "Fixed" : "Fixed in " + (c.X != 0 ? x : y)
+            };
+            string place = c.IsPoint ? $"point {c.First + 1}" : c.Count == 1 ? $"edge {c.First + 1}" : $"{c.Count} edges";
+            return $"{value}   ·   outline {c.Contour + 1}, {place}";
+        }
+    }
+}

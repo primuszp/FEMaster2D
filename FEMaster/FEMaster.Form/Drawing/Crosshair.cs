@@ -9,6 +9,7 @@ namespace FEMaster.Form.Drawing
         #region Members
 
         private Rectangle bounds;
+        private float scale = 1;
 
         #endregion
 
@@ -24,9 +25,11 @@ namespace FEMaster.Form.Drawing
         {
             canvas.GraphicsPipeline(TargetSpace.ScreenSpaceOverlay, 0, context =>
             {
-                context.DrawLine(Pens.White, new Point(X, Y - 40), new Point(X, Y + 40)); // vertical line
-                context.DrawLine(Pens.White, new Point(X - 40, Y), new Point(X + 40, Y)); // horizontal line
-                context.DrawRectangle(Pens.White, X - 4, Y - 4, 8, 8);
+                scale = canvas.UiScale;
+                int arm = (int)(40 * scale), box = (int)(4 * scale);
+                context.DrawLine(Pens.White, new Point(X, Y - arm), new Point(X, Y + arm)); // vertical line
+                context.DrawLine(Pens.White, new Point(X - arm, Y), new Point(X + arm, Y)); // horizontal line
+                context.DrawRectangle(Pens.White, X - box, Y - box, 2 * box, 2 * box);
             });
         }
 
@@ -37,7 +40,8 @@ namespace FEMaster.Form.Drawing
             var previous = bounds;
             X = args.X;
             Y = args.Y;
-            bounds = new Rectangle(X - 48, Y - 48, 96, 96);
+            int reach = (int)(48 * scale);
+            bounds = new Rectangle(X - reach, Y - reach, 2 * reach, 2 * reach);
             if (previous.Width > 0 && previous.Height > 0)
                 Invalidate(Rectangle.Union(previous, bounds));
             else

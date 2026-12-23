@@ -1,0 +1,127 @@
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace FEMaster.Form
+{
+    /// <summary>Colors of the user interface, in one place.</summary>
+    internal static class Theme
+    {
+        public static readonly Color Bar = Color.FromArgb(45, 48, 54);
+        public static readonly Color Panel = Color.FromArgb(37, 40, 45);
+        public static readonly Color Field = Color.FromArgb(52, 56, 63);
+        public static readonly Color Border = Color.FromArgb(70, 75, 84);
+        public static readonly Color Text = Color.FromArgb(228, 231, 236);
+        public static readonly Color Dim = Color.FromArgb(158, 165, 176);
+        public static readonly Color Accent = Color.FromArgb(44, 110, 180);
+        public static readonly Color Hover = Color.FromArgb(66, 72, 82);
+
+        public static readonly Color Canvas = Color.FromArgb(27, 30, 35);
+        public static readonly Color MeshFill = Color.FromArgb(63, 78, 99);
+        public static readonly Color MeshLine = Color.FromArgb(108, 128, 156);
+        public static readonly Color Outline = Color.FromArgb(150, 205, 255);
+        public static readonly Color Support = Color.FromArgb(94, 224, 160);
+        public static readonly Color Load = Color.FromArgb(255, 96, 88);
+        public static readonly Color Highlight = Color.FromArgb(255, 200, 60);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        public static void DarkTitleBar(System.Windows.Forms.Form form)
+        {
+            const int useImmersiveDarkMode = 20; // ignored by Windows versions that do not know it
+            form.HandleCreated += (s, e) =>
+            {
+                int on = 1;
+                DwmSetWindowAttribute(form.Handle, useImmersiveDarkMode, ref on, sizeof(int));
+            };
+        }
+
+        public static void Apply(PropertyGrid grid)
+        {
+            grid.BackColor = grid.HelpBackColor = grid.ViewBackColor = Panel;
+            grid.ViewForeColor = grid.HelpForeColor = grid.CategoryForeColor = Text;
+            grid.LineColor = grid.CategorySplitterColor = Bar;
+            grid.ViewBorderColor = grid.HelpBorderColor = Bar;
+            grid.DisabledItemForeColor = Dim;
+            grid.SelectedItemWithFocusBackColor = Accent;
+            grid.SelectedItemWithFocusForeColor = Color.White;
+        }
+
+        public static Button Button(string text, DialogResult result) => new Button
+        {
+            Text = text,
+            DialogResult = result,
+            AutoSize = true,
+            MinimumSize = new Size(88, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = result == DialogResult.OK ? Accent : Field,
+            ForeColor = Color.White
+        };
+    }
+
+    internal sealed class ThemeRenderer : ToolStripProfessionalRenderer
+    {
+        public ThemeRenderer() : base(new Colors()) { RoundedEdges = false; }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? Theme.Text : Color.FromArgb(110, 116, 126);
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = Theme.Text;
+            base.OnRenderArrow(e);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            if (e.ToolStrip is ToolStripDropDown) base.OnRenderToolStripBorder(e);
+        }
+
+        private sealed class Colors : ProfessionalColorTable
+        {
+            public override Color MenuItemSelected => Theme.Hover;
+            public override Color MenuItemSelectedGradientBegin => Theme.Hover;
+            public override Color MenuItemSelectedGradientEnd => Theme.Hover;
+            public override Color MenuItemPressedGradientBegin => Theme.Panel;
+            public override Color MenuItemPressedGradientMiddle => Theme.Panel;
+            public override Color MenuItemPressedGradientEnd => Theme.Panel;
+            public override Color MenuItemBorder => Theme.Border;
+            public override Color MenuBorder => Theme.Border;
+            public override Color MenuStripGradientBegin => Theme.Bar;
+            public override Color MenuStripGradientEnd => Theme.Bar;
+            public override Color StatusStripGradientBegin => Theme.Bar;
+            public override Color StatusStripGradientEnd => Theme.Bar;
+            public override Color ToolStripGradientBegin => Theme.Bar;
+            public override Color ToolStripGradientMiddle => Theme.Bar;
+            public override Color ToolStripGradientEnd => Theme.Bar;
+            public override Color ToolStripBorder => Theme.Bar;
+            public override Color ToolStripDropDownBackground => Theme.Panel;
+            public override Color ImageMarginGradientBegin => Theme.Panel;
+            public override Color ImageMarginGradientMiddle => Theme.Panel;
+            public override Color ImageMarginGradientEnd => Theme.Panel;
+            public override Color SeparatorDark => Theme.Border;
+            public override Color SeparatorLight => Theme.Bar;
+            public override Color ButtonSelectedGradientBegin => Theme.Hover;
+            public override Color ButtonSelectedGradientMiddle => Theme.Hover;
+            public override Color ButtonSelectedGradientEnd => Theme.Hover;
+            public override Color ButtonSelectedBorder => Theme.Border;
+            public override Color ButtonPressedGradientBegin => Theme.Accent;
+            public override Color ButtonPressedGradientMiddle => Theme.Accent;
+            public override Color ButtonPressedGradientEnd => Theme.Accent;
+            public override Color ButtonCheckedGradientBegin => Theme.Accent;
+            public override Color ButtonCheckedGradientMiddle => Theme.Accent;
+            public override Color ButtonCheckedGradientEnd => Theme.Accent;
+            public override Color CheckBackground => Theme.Accent;
+            public override Color CheckSelectedBackground => Theme.Accent;
+            public override Color CheckPressedBackground => Theme.Accent;
+            public override Color OverflowButtonGradientBegin => Theme.Bar;
+            public override Color OverflowButtonGradientMiddle => Theme.Hover;
+            public override Color OverflowButtonGradientEnd => Theme.Hover;
+        }
+    }
+}

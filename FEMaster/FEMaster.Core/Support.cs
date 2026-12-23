@@ -2,10 +2,10 @@
 {
     public class Support
     {
-        public int SupportNo { get; set; }
-        public int NodeNo { get; set; }
-        public int RestraintX { get; set; } // 1 or 0
-        public int RestraintY { get; set; }
+        public int SupportNo { get; }
+        public int NodeNo { get; }
+        public int RestraintX { get; } // 1 or 0
+        public int RestraintY { get; }
 
         public Support(int sp, int nn, int restraintX, int restraintY)
         {

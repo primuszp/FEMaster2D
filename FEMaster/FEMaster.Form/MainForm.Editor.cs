@@ -1,0 +1,413 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using FEMaster.Core;
+using FEMaster.Form.Drawing;
+
+namespace FEMaster.Form
+{
+    // Editing commands, toolbar and property panel.
+    public partial class MainForm
+    {
+        private const string FileFilter = "FEM Files (*.fem)|*.fem|All Files|*.*";
+
+        private EditTool editTool;
+        private PropertyGrid propertyGrid;
+        private ToolStripDropDownButton resultButton;
+        private ToolStripButton[] modeButtons;
+        private ToolStrip toolBar;
+        private readonly List<(ToolStripItem Item, Func<int, Bitmap> Draw)> icons = new List<(ToolStripItem, Func<int, Bitmap>)>();
+        private ListBox conditionList;
+        private ToolStripItem undoItem, redoItem, meshItem;
+        private string fileName;
+        private bool isAnalysing;
+
+        private void InitializeEditor()
+        {
+            Font = new Font("Segoe UI", 9);
+            BackColor = Theme.Bar;
+            ForeColor = Theme.Text;
+            Theme.DarkTitleBar(this);
+            menuStrip.Renderer = statusStrip.Renderer = new ThemeRenderer();
+
+            editTool = new EditTool(editor, meshEntity, viewport);
+            editTool.EditFailed += message =>
+            {
+                System.Media.SystemSounds.Beep.Play();
+                statusLabel.Text = message;
+            };
+            editTool.SelectionChanged += OnSelectionChanged;
+            editTool.AskLoad = AskLoad;
+            scene.Attach(editTool);
+
+            BuildMenus();
+            BuildToolbar();
+            ScaleBars();
+
+            propertyGrid = new PropertyGrid { Dock = DockStyle.Fill, ToolbarVisible = false, PropertySort = PropertySort.Categorized };
+            Theme.Apply(propertyGrid);
+            conditionList = new ListBox
+            {
+                Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(170), IntegralHeight = false, BorderStyle = BorderStyle.None,
+                BackColor = Theme.Panel, ForeColor = Theme.Text, AccessibleName = "Supports and loads"
+            };
+            conditionList.SelectedIndexChanged += (s, e) =>
+            {
+                editTool.SelectedCondition = SelectedCondition;
+                scene.Invalidate();
+            };
+            conditionList.DoubleClick += (s, e) => { if (SelectedCondition is { } c) editTool.EditCondition(c); };
+            conditionList.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Delete && SelectedCondition is { } c) editTool.SetCondition(c with { X = 0, Y = 0 });
+            };
+
+            var side = new Panel { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(290), BackColor = Theme.Bar, Padding = new Padding(1, 0, 0, 0) };
+            side.Controls.Add(propertyGrid);
+            side.Controls.Add(new Label
+            {
+                Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(42), Padding = new Padding(6, 6, 0, 0), ForeColor = Theme.Dim,
+                Text = "SUPPORTS AND LOADS ON OUTLINES\nDouble-click edits a load, Del removes"
+            });
+            side.Controls.Add(conditionList);
+            Controls.Add(side);
+            // Docking runs from the last control to the first: bars, then the panel, then the viewport.
+            Controls.SetChildIndex(viewport, 0);
+            Controls.SetChildIndex(side, 1);
+
+            viewport.KeyDown += OnViewportKeyDown;
+            viewport.MouseMove += (s, e) =>
+            {
+                var (x, y) = editTool.Snap(e.Location);
+                coordinateLabel.Text = FormattableString.CurrentCulture($"{Names.Axes(model.ProblemType).X} {x:G6}   {Names.Axes(model.ProblemType).Y} {y:G6}");
+            };
+            editor.Changed += () =>
+            {
+                statusLabel.Text = "Ready";
+                UpdateUi();
+            };
+            FormClosing += (s, e) => e.Cancel = !ConfirmDiscard();
+            Shown += (s, e) => FitToView();
+
+            SetMode(EditMode.Select);
+            OnSelectionChanged();
+            UpdateUi();
+        }
+
+        private readonly ToolStripStatusLabel coordinateLabel = new ToolStripStatusLabel();
+
+        private void BuildMenus()
+        {
+            fileMenu.DropDownItems.Insert(0, Command("&New", (s, e) => NewFile(), Keys.Control | Keys.N));
+            fileMenu.DropDownItems.Insert(2, Command("&Save", (s, e) => Save(fileName), Keys.Control | Keys.S));
+            fileMenu.DropDownItems.Insert(3, Command("Save Mo&del As...", (s, e) => Save(null), Keys.Control | Keys.Shift | Keys.S));
+
+            var edit = new ToolStripMenuItem("&Edit");
+            edit.DropDownItems.Add(undoItem = Command("&Undo", (s, e) => editor.Undo(), Keys.Control | Keys.Z));
+            edit.DropDownItems.Add(redoItem = Command("&Redo", (s, e) => editor.Redo(), Keys.Control | Keys.Y));
+            // The keys of these two work in the viewport only, so they stay usable in the property panel.
+            edit.DropDownItems.Add(new ToolStripMenuItem("&Delete Selection", null, (s, e) => editTool.DeleteSelection()) { ShortcutKeyDisplayString = "Del" });
+            edit.DropDownItems.Add(new ToolStripMenuItem("Select &All Nodes", null, (s, e) => editTool.SelectAll()) { ShortcutKeyDisplayString = "Ctrl+A" });
+            menuStrip.Items.Insert(1, edit);
+
+            analyseMenu.DropDownItems.Insert(0, meshItem = Command("&Generate Mesh", (s, e) => GenerateMesh(), Keys.Control | Keys.G));
+
+            showMenu.DropDownItems.Insert(0, Command("&Zoom to Fit", (s, e) => FitToView(), Keys.Control | Keys.D0));
+            var grid = new ToolStripMenuItem("&Grid") { Checked = true, CheckOnClick = true };
+            grid.CheckedChanged += (s, e) => { editTool.ShowGrid = grid.Checked; scene.Invalidate(); };
+            showMenu.DropDownItems.Insert(1, grid);
+
+            foreach (ResultType type in Enum.GetValues(typeof(ResultType)))
+                showMenu.DropDownItems.Add(new ToolStripMenuItem("", null, OnShowResultClick) { Tag = type });
+
+            statusStrip.Items.Insert(1, coordinateLabel);
+        }
+
+        private static ToolStripMenuItem Command(string text, EventHandler onClick, Keys shortcut)
+            => new ToolStripMenuItem(text, null, onClick, shortcut);
+
+        private void BuildToolbar()
+        {
+            var bar = toolBar = new ToolStrip
+            {
+                GripStyle = ToolStripGripStyle.Hidden, Renderer = new ThemeRenderer(), Padding = new Padding(6, 3, 6, 3)
+            };
+
+            Add("New", Icons.New, "New project: problem type and material (Ctrl+N)", NewFile);
+            Add("Open", Icons.Open, "Open a model (Ctrl+O)", openMenuItem.PerformClick);
+            Add("Save", Icons.Save, "Save the model (Ctrl+S)", () => Save(fileName));
+            Add("Undo", Icons.Undo, "Undo (Ctrl+Z)", editor.Undo);
+            Add("Redo", Icons.Redo, "Redo (Ctrl+Y)", editor.Redo);
+            bar.Items.Add(new ToolStripSeparator());
+
+            const string hole = " A shape inside another one is a hole.";
+            const string onEdge = " Point at an edge or corner and click.";
+            modeButtons = new[]
+            {
+                ModeButton(EditMode.Select, "Select", "Click or drag a box to select nodes, drag nodes or outline points to move them.\nDouble-click an outline edge to select its nodes. Ctrl adds to the selection."),
+                ModeButton(EditMode.Polygon, "Polygon", "Click the corners; click the first one, double-click or press Enter to close." + hole),
+                ModeButton(EditMode.Rectangle, "Rectangle", "Click two opposite corners." + hole),
+                ModeButton(EditMode.Circle, "Circle", "Click the center, then a point of the circle." + hole),
+                ModeButton(EditMode.Fixed, "Fixed", "Fix in both directions." + onEdge + " A second click removes it."),
+                ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
+                ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
+                ModeButton(EditMode.Infinite, "Infinite", "The ground continues to infinity beyond the edge, instead of a support. Point at an edge opposite the load and click. A second click removes it."),
+                ModeButton(EditMode.Force, "Force", "Total force, spread evenly over an edge, or on a corner." + onEdge),
+                ModeButton(EditMode.Pressure, "Pressure", "Pressure at right angles to an edge. Point at the edge and click.")
+            };
+            bar.Items.AddRange(modeButtons.Take(4).ToArray());
+            var snap = new ToolStripButton("Snap") { Checked = true, CheckOnClick = true, ToolTipText = "Snap to the grid" };
+            snap.CheckedChanged += (s, e) => editTool.SnapToGrid = snap.Checked;
+            bar.Items.Add(WithIcon(snap, Icons.Snap));
+            bar.Items.Add(new ToolStripSeparator());
+            bar.Items.AddRange(modeButtons.Skip(4).ToArray());
+            bar.Items.Add(new ToolStripSeparator());
+
+            bar.Items.Add(WithIcon(new ToolStripButton("Mesh", null, (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" }, Icons.Mesh));
+            bar.Items.Add(WithIcon(new ToolStripButton("Run", null, (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" }, size => Icons.Symbol(Icons.Run, size, Theme.Support)));
+            Add("Fit", Icons.Fit, "Zoom to fit (Ctrl+0)", FitToView);
+            bar.Items.Add(new ToolStripSeparator());
+
+            resultButton = new ToolStripDropDownButton
+            {
+                ToolTipText = "Displayed result", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft
+            };
+            foreach (ResultType type in Enum.GetValues(typeof(ResultType)))
+                resultButton.DropDownItems.Add(new ToolStripMenuItem("", null, OnShowResultClick) { Tag = type });
+            bar.Items.Add(resultButton);
+
+            foreach (var button in bar.Items.OfType<ToolStripButton>()) button.TextImageRelation = TextImageRelation.ImageAboveText;
+
+            Controls.Add(bar);
+            Controls.SetChildIndex(bar, Controls.GetChildIndex(menuStrip)); // docks right below the menu
+
+            void Add(string text, char symbol, string tip, Action run)
+                => bar.Items.Add(WithIcon(new ToolStripButton(text, null, (s, e) => run()) { ToolTipText = tip }, size => Icons.Symbol(symbol, size)));
+
+            ToolStripButton ModeButton(EditMode mode, string text, string tip)
+                => WithIcon(new ToolStripButton(text, null, (s, e) => PickTool(mode)) { Tag = mode, ToolTipText = tip }, size => Icons.Mode(mode, size));
+
+            ToolStripButton WithIcon(ToolStripButton button, Func<int, Bitmap> draw)
+            {
+                icons.Add((button, draw));
+                return button;
+            }
+        }
+
+        // Windows Forms enlarges the panels when the display scaling changes, but not the bars.
+        private void ScaleBars()
+        {
+            int size = LogicalToDeviceUnits(26);
+            menuStrip.Font = statusStrip.Font = toolBar.Font = Font;
+            toolBar.ImageScalingSize = new Size(size, size);
+            foreach (var (item, draw) in icons)
+            {
+                var old = item.Image;
+                item.Image = draw(size);
+                old?.Dispose();
+            }
+            resultButton.Size = new Size(LogicalToDeviceUnits(165), LogicalToDeviceUnits(40));
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            ScaleBars();
+        }
+
+        // Support and force tools act on selected nodes at once; otherwise the next click picks the edge.
+        private void PickTool(EditMode mode)
+        {
+            var nodes = editTool.Selection;
+            if (nodes.Count == 0 || mode < EditMode.Fixed || mode >= EditMode.Pressure)
+            {
+                SetMode(mode);
+                return;
+            }
+            if (mode != EditMode.Force)
+                editTool.Try(() => editor.Apply(m => m.SetSupport(nodes, mode != EditMode.FixY, mode != EditMode.FixX)));
+            else if (AskLoad(new Condition(ConditionKind.Force, 0, 0, 0, 0, 0)) is { } f)
+                editTool.Try(() => editor.Apply(m => m.DistributeLoad(nodes, f.X, f.Y)));
+        }
+
+        private (double X, double Y)? AskLoad(Condition c)
+        {
+            bool ring = model.ProblemType == ProblemTypes.Axisymmetric;
+            var (x, y) = Names.Axes(model.ProblemType);
+            var values = c.Kind == ConditionKind.Pressure
+                ? ValueDialog.Ask(this, "Pressure", ("Pressure (+ pushes)", c.X))
+                : ValueDialog.Ask(this, ring ? "Total force on the full ring" : "Total force", ("F" + x, c.X), ("F" + y, c.Y));
+            return values == null ? null : (values[0], values.Length > 1 ? values[1] : 0);
+        }
+
+        private Condition SelectedCondition
+            => conditionList.SelectedIndex >= 0 && conditionList.SelectedIndex < model.Conditions.Length ? model.Conditions[conditionList.SelectedIndex] : null;
+
+        private void SetMode(EditMode mode)
+        {
+            editTool.Mode = mode;
+            foreach (var button in modeButtons) button.Checked = (EditMode)button.Tag == mode;
+            statusLabel.Text = modeButtons.First(b => b.Checked).ToolTipText.Replace('\n', ' ');
+        }
+
+        #region Commands
+
+        private void GenerateMesh()
+        {
+            if (model.Contours.Length == 0)
+            {
+                statusLabel.Text = "Draw an outline first.";
+                return;
+            }
+            Cursor = Cursors.WaitCursor;
+            if (editTool.Try(() => editor.Apply(MeshGenerator.Generate)))
+                statusLabel.Text = $"Mesh: {model.ElementsNo} elements, {model.NodesNo} nodes";
+            Cursor = Cursors.Default;
+        }
+
+        private void OnViewportKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyData == Keys.Delete) editTool.DeleteSelection();
+            else if (e.KeyData == Keys.Escape) SetMode(EditMode.Select);
+            else if (e.KeyData == Keys.Enter) editTool.FinishPolygon();
+            else if (e.KeyData == (Keys.Control | Keys.A)) editTool.SelectAll();
+        }
+
+        #endregion
+
+        #region Files
+
+        private void NewFile()
+        {
+            if (!ConfirmDiscard()) return;
+            using (var dialog = new NewProjectDialog())
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                fileName = null;
+                editor.Open(dialog.Model);
+            }
+            FitToView();
+        }
+
+        private void OpenFile(string path)
+        {
+            string problem = null;
+            Model loaded = null;
+            try
+            {
+                loaded = Model.Load(File.OpenRead(path), ex => problem = ex.Message);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                problem = ex.Message;
+            }
+
+            if (loaded == null)
+            {
+                MessageBox.Show(problem, "Load Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            fileName = path;
+            editor.Open(loaded);
+            FitToView();
+            statusLabel.Text = "Ready";
+        }
+
+        private bool Save(string path)
+        {
+            if (path == null)
+            {
+                using (var dialog = new SaveFileDialog { Filter = FileFilter, DefaultExt = "fem", FileName = Path.GetFileName(fileName) })
+                {
+                    if (dialog.ShowDialog() != DialogResult.OK) return false;
+                    path = dialog.FileName;
+                }
+            }
+
+            try
+            {
+                model.Save(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                MessageBox.Show(ex.Message, "Save Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+            fileName = path;
+            editor.MarkSaved();
+            statusLabel.Text = "Saved";
+            return true;
+        }
+
+        /// <summary>Offers to save unsaved changes. False means the user wants to stay.</summary>
+        private bool ConfirmDiscard()
+        {
+            if (!editor.IsDirty) return true;
+            var answer = MessageBox.Show("Save the changes to the model?", "FEMaster 2D", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            return answer == DialogResult.No || (answer == DialogResult.Yes && Save(fileName));
+        }
+
+        #endregion
+
+        private void OnSelectionChanged()
+        {
+            bool hasNodes = editTool.Selection.Count > 0;
+            propertyGrid.SelectedObject = hasNodes ? new NodeProperties(editor, editTool) : (object)new ModelProperties(editor);
+
+            if (editTool.Selection.Count == 1 && model.HasResults)
+            {
+                int i = editTool.Selection.First();
+                var (x, y) = Names.Axes(model.ProblemType);
+                statusLabel.Text = $"Node {i + 1}   u{x}={model.Deformations[2 * i]:G4}   u{y}={model.Deformations[2 * i + 1]:G4}" +
+                    $"   R{x}={model.Reactions[2 * i]:G4}   R{y}={model.Reactions[2 * i + 1]:G4}";
+            }
+            else if (meshEntity.SelectedElement >= 0) statusLabel.Text = DescribeElement(meshEntity.SelectedElement);
+        }
+
+        private string DescribeElement(int index)
+        {
+            var el = model.Elements[index];
+            string info = $"Element {el.ElementNo}   Nodes: {el.Node1}, {el.Node2}, {el.Node3}";
+            if (!model.HasResults) return info;
+
+            foreach (var type in new[] { ResultType.SigmaX, ResultType.SigmaY, ResultType.TauXY, ResultType.SigmaZ, ResultType.VonMises })
+                info += $"   {Names.Of(type, model.ProblemType)} = {model.GetElementValue(type, index):G4}";
+            return info;
+        }
+
+        private void UpdateUi()
+        {
+            undoItem.Enabled = editor.CanUndo;
+            redoItem.Enabled = editor.CanRedo;
+            meshItem.Enabled = model.Contours.Length > 0;
+            refineMeshMenuItem.Enabled = model.ElementsNo > 0;
+            analyseMenuItem.Enabled = model.ElementsNo > 0 && !isAnalysing;
+            showReportMenuItem.Enabled = model.HasResults;
+            UpdateNames();
+            int selected = conditionList.SelectedIndex;
+            conditionList.Items.Clear();
+            conditionList.Items.AddRange(model.Conditions.Select(c => (object)Names.Of(c, model.ProblemType)).ToArray());
+            if (selected < conditionList.Items.Count) conditionList.SelectedIndex = selected;
+            editTool.SelectedCondition = SelectedCondition;
+            Text = $"{(fileName == null ? "Untitled" : Path.GetFileName(fileName))}{(editor.IsDirty ? "*" : "")} - FEMaster 2D";
+        }
+
+        // Axisymmetric problems call the directions r and z.
+        private void UpdateNames()
+        {
+            var names = Names.Results(model.ProblemType);
+            resultButton.Text = names[(int)meshEntity.ShowResult];
+            if (resultButton.DropDownItems[1].Text == names[1]) return;
+
+            foreach (var item in showMenu.DropDownItems.OfType<ToolStripMenuItem>().Concat(resultButton.DropDownItems.OfType<ToolStripMenuItem>()))
+                if (item.Tag is ResultType type) item.Text = names[(int)type];
+
+            var (x, y) = Names.Axes(model.ProblemType);
+            modeButtons.First(b => (EditMode)b.Tag == EditMode.FixX).Text = "Fix " + x;
+            modeButtons.First(b => (EditMode)b.Tag == EditMode.FixY).Text = "Fix " + y;
+        }
+    }
+}
