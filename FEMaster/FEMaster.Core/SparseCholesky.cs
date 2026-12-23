@@ -5,13 +5,23 @@ namespace FEMaster.Core
     /// <summary>
     /// Direct solver for sparse symmetric positive definite systems (up-looking Cholesky, A = L*L^T).
     /// </summary>
-    internal static class SparseCholesky
+    internal sealed class SparseCholesky
     {
+        private readonly int[] lp, li;
+        private readonly double[] lx;
+
+        private SparseCholesky(int[] lp, int[] li, double[] lx)
+        {
+            this.lp = lp;
+            this.li = li;
+            this.lx = lx;
+        }
+
         /// <summary>
-        /// Solves A*x = b. A is given as (row, col, value) triplets of its upper triangle
-        /// (row &lt;= col); repeated entries are summed. Returns null if A is singular.
+        /// Factors A, given as (row, col, value) triplets of its upper triangle (row &lt;= col);
+        /// repeated entries are summed. Returns null if A is singular.
         /// </summary>
-        public static double[] Solve(int n, int[] rows, int[] cols, double[] values, int count, double[] b)
+        public static SparseCholesky Factor(int n, int[] rows, int[] cols, double[] values, int count)
         {
             // Compress the triplets by column.
             var ap = new int[n + 1];
@@ -78,7 +88,14 @@ namespace FEMaster.Core
                 lx[next[k]++] = Math.Sqrt(d);
             }
 
+            return new SparseCholesky(lp, li, lx);
+        }
+
+        /// <summary>Solves A*x = b.</summary>
+        public double[] Solve(double[] b)
+        {
             // L*y = b, then L^T*x = y
+            int n = b.Length;
             var y = (double[])b.Clone();
             for (int j = 0; j < n; j++)
             {

@@ -513,17 +513,184 @@ namespace FEMaster.Tests
             Assert.InRange(deflection / (2 * (1 - nu * nu) * q * a / e), 0.99, 1.01);
         }
 
+        // Strains from layered elastic theory; the repetitions follow from the formula by hand.
+        [Theory]
+        [InlineData(0, 183.9e-6, 507.7e-6)]
+        [InlineData(360, 266.79e-6, 874.8e-6)]
+        public void PavementLifeFollowsFromTheLargestStrains(double spacing, double asphalt, double subgrade)
+        {
+            var m = Sample("pavement");
+            m.WheelSpacing = spacing;
+            Assert.Null(m.AsphaltStrain);
+            m.Analyse();
+            Assert.InRange(m.AsphaltStrain.Value.Strain / asphalt, 0.99, 1.01);
+            Assert.InRange(m.SubgradeStrain.Value.Strain / subgrade, 0.99, 1.01);
+            Assert.InRange(m.AsphaltStrain.Value.X, spacing / 2 - 30, spacing / 2 + 30);
+            Assert.InRange(m.SubgradeStrain.Value.X, spacing / 2 - 60, spacing / 2 + 60);
+            Assert.Null(m.AllowedRepetitions);
+
+            m.AsphaltFatigue = new FatigueLaw(1e-6, 3);
+            double byAsphalt = 1e-6 / Math.Pow(m.AsphaltStrain.Value.Strain, 3);
+            Assert.Equal(1, m.AllowedRepetitions.Value / byAsphalt, 9);
+            m.SubgradeFatigue = new FatigueLaw(1e-10, 4);
+            double bySubgrade = 1e-10 / Math.Pow(m.SubgradeStrain.Value.Strain, 4);
+            Assert.Equal(1, m.AllowedRepetitions.Value / Math.Min(byAsphalt, bySubgrade), 9);
+            Assert.Contains("Allowed load repetitions", m.Report());
+        }
+
+        [Fact]
+        public void FatigueConstantsKeepTheResults()
+        {
+            var editor = new ModelEditor();
+            editor.Open(Sample("pavement"));
+            editor.Model.Analyse();
+            editor.Apply(m => m.AsphaltFatigue = new FatigueLaw(2, 3), keepResults: true);
+            Assert.True(editor.Model.HasResults);
+            editor.Apply(m => m.Thickness = 2);
+            Assert.False(editor.Model.HasResults);
+            Assert.True(double.IsPositiveInfinity(new FatigueLaw(2, 3).Repetitions(-1e-5)));
+            editor.Model.SubgradeFatigue = new FatigueLaw(-1, 3);
+            Assert.Throws<InvalidOperationException>(() => editor.Model.ValidateMaterial());
+        }
+
+        // Creep of a bar with E(t) = e * (1 - share + share * exp(-t / time)) under unit stress.
+        private static double Creep(double e, double share, double time, double t)
+            => t < 0 ? 0 : (1 - share * Math.Exp(-(1 - share) * t / time)) / (1 - share) / e;
+
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false, 1)]
+        [InlineData(ProblemTypes.PlaneStrain, true, 1000)]
+        [InlineData(ProblemTypes.Axisymmetric, true, 0.001)]
+        public void ViscoelasticLayersCreepAndRecoverAsInTheory(ProblemTypes type, bool quadratic, double unit)
+        {
+            // a viscoelastic layer on an elastic one, no Poisson effect: the same stress everywhere
+            const double p = 6, share = 0.8;
+            double time = 2 * unit, unload = 3 * unit;
+            var m = new Model
+            {
+                YoungModulus = 1000, PoissonRatio = 0, MeshSize = 1, ProblemType = type, QuadraticElements = quadratic,
+                Contours = new[] { Rect(0, 0, 4, 6) }, Layers = new[] { new Layer(4, 200, 0) },
+                Relaxation = new[] { new PronyTerm(share, time) }, AnalysisTime = 20 * unit, LoadDuration = unload,
+                Conditions = new[] { On(0, ConditionKind.Support, 1, 1), On(2, ConditionKind.Pressure, p) }
+            };
+            MeshGenerator.Generate(m);
+            m.Analyse();
+
+            int top = NodesWhere(m, n => n.Y == 6)[0];
+            double atOnce = p * (2.0 / 1000 + 4.0 / 200);
+            foreach (var step in m.TimeSteps)
+            {
+                double creep = Creep(1000, share, time, step.Time) - (step.IsLoaded ? 0 : Creep(1000, share, time, step.Time - unload));
+                double expected = p * (2 * creep + (step.IsLoaded ? 4.0 / 200 : 0));
+                Assert.InRange(-step.Deformations[2 * top + 1] - expected, -0.002 * atOnce, 0.002 * atOnce);
+                Assert.All(Enumerable.Range(0, m.ElementsNo * 3), k => Assert.Equal(step.IsLoaded ? -p : 0, step.CornerStresses[k * 4 + 1], 8));
+            }
+            Assert.Equal(20, m.TimeSteps[^1].Time / unit, 9);
+            Assert.Equal(unload / unit, m.TimeSteps[m.CurrentStep].Time / unit, 9); // shown first: the end of the loading
+            Assert.True(m.TimeSteps[m.CurrentStep].IsLoaded);
+        }
+
+        [Fact]
+        public void ViscoelasticStressMovesOverToTheElasticPart()
+        {
+            // at first and at the end the body is elastic, with the full and with the remaining stiffness
+            Model Slab(double e, params PronyTerm[] terms)
+            {
+                var m = new Model
+                {
+                    YoungModulus = e, PoissonRatio = 0.35, MeshSize = 1, ProblemType = ProblemTypes.PlaneStrain, QuadraticElements = true,
+                    Contours = new[] { Rect(0, 0, 10, 4) }, Layers = new[] { new Layer(2, 300, 0.3) }, Relaxation = terms, AnalysisTime = 1000,
+                    Conditions = new[] { On(0, ConditionKind.Support, 1, 1), On(1, ConditionKind.Force, 5, 2) }
+                };
+                MeshGenerator.Generate(m);
+                m.Analyse();
+                return m;
+            }
+            var m = Slab(4000, new PronyTerm(0.5, 0.1), new PronyTerm(0.4, 5));
+            Same(Slab(4000).TimeSteps[0], m.TimeSteps[0], 1e-9);
+            Same(Slab(400).TimeSteps[0], m.TimeSteps[^1], 1e-3);
+
+            static void Same(TimeStep expected, TimeStep actual, double tolerance)
+            {
+                foreach (var (a, b) in new[] { (expected.Deformations, actual.Deformations), (expected.CornerStresses, actual.CornerStresses),
+                    (expected.CornerStrains, actual.CornerStrains), (expected.Reactions, actual.Reactions) })
+                {
+                    double limit = tolerance * a.Max(Math.Abs);
+                    for (int i = 0; i < a.Length; i++) Assert.InRange(b[i] - a[i], -limit, limit);
+                }
+            }
+        }
+
+        // Layered elastic theory with the correspondence principle: deflection, strain at the bottom of the asphalt
+        // and at the top of the subgrade on the axis, loaded for one second.
+        [Fact]
+        public void ViscoelasticPavementAgreesWithTheory()
+        {
+            var m = Sample("pavement-viscoelastic");
+            m.Analyse();
+            int surface = NodesWhere(m, n => n.X == 0 && n.Y == 0)[0];
+            Check(0, true, 0.51006, 121.91, -394.20);
+            Check(0.01, true, 0.52810, 134.69, -419.76);
+            Check(0.1, true, 0.56291, 161.30, -469.49);
+            Check(1, true, 0.61811, 207.72, -547.85);
+            Check(1.1, false, 0.05820, 49.03, -82.54);
+            Check(2, false, 0.02341, 20.54, -32.45);
+            Check(10, false, 0.00411, 3.44, -5.18);
+
+            void Check(double time, bool loaded, double w, double asphalt, double subgrade)
+            {
+                // between the two nearest steps
+                int next = Array.FindIndex(m.TimeSteps, s => s.IsLoaded == loaded && s.Time >= time * (1 - 1e-9));
+                int last = Math.Max(next - 1, 0);
+                double t0 = m.TimeSteps[last].Time, t1 = m.TimeSteps[next].Time, part = t1 > t0 ? (time - t0) / (t1 - t0) : 1;
+                double At(Func<double> value)
+                {
+                    m.ShowTimeStep(last);
+                    double before = value();
+                    m.ShowTimeStep(next);
+                    return before + part * (value() - before);
+                }
+                // 1% of the value, or of the largest one where little is left
+                Assert.InRange(-At(() => m.GetDeformationY(surface)) - w, -0.006, 0.006);
+                Assert.InRange(At(() => m.AsphaltStrain.Value.Strain) * 1e6 - asphalt, -2, 2);
+                Assert.InRange(-At(() => m.SubgradeStrain.Value.Strain) * 1e6 - subgrade, -5, 5);
+            }
+        }
+
+        [Theory]
+        [InlineData(0.5, 0.5, 1)] // nothing would hold in the end
+        [InlineData(-0.1, 0.5, 1)]
+        [InlineData(0.1, 0.5, 0)]
+        public void BadRelaxationIsRejected(double share1, double share2, double time)
+        {
+            var terms = new[] { new PronyTerm(share1, 1), new PronyTerm(share2, time) };
+            Assert.Throws<InvalidOperationException>(() => new Model { Relaxation = terms }.ValidateMaterial());
+            Assert.Throws<InvalidOperationException>(() => new Model { Layers = new[] { new Layer(0, 1, 0) { Relaxation = terms } } }.ValidateMaterial());
+        }
+
         [Fact]
         public void ElementTypeAndWheelsAreSaved()
         {
             var m = Meshed(2, Rect(0, 0, 10, 10));
             m.QuadraticElements = true;
             m.WheelSpacing = 3.5;
+            m.AnalysisTime = 12.5;
+            m.LoadDuration = 0.75;
+            m.Relaxation = new[] { new PronyTerm(0.3, 0.02), new PronyTerm(0.25, 40) };
+            m.Layers = new[] { new Layer(0.5, 10, 0.3), new Layer(0.25, 5, 0.3) { Relaxation = new[] { new PronyTerm(0.5, 3) } } };
+            m.AsphaltFatigue = new FatigueLaw(1.5e-7, 3.25);
+            m.SubgradeFatigue = new FatigueLaw(2, 4);
             var text = new StringWriter();
             m.Write(text);
             var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
             Assert.True(back.QuadraticElements);
             Assert.Equal(3.5, back.WheelSpacing);
+            Assert.Equal((12.5, 0.75), (back.AnalysisTime, back.LoadDuration));
+            Assert.Equal(m.Relaxation, back.Relaxation);
+            Assert.Empty(back.Layers[0].Relaxation);
+            Assert.Equal(m.Layers[1].Relaxation, back.Layers[1].Relaxation);
+            Assert.Equal(m.AsphaltFatigue, back.AsphaltFatigue);
+            Assert.Equal(m.SubgradeFatigue, back.SubgradeFatigue);
         }
 
         [Fact]

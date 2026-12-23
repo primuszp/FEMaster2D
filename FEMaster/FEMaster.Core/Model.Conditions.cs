@@ -168,9 +168,9 @@ namespace FEMaster.Core
         }
 
         // Stiffness of the ground beyond the infinite edges, by the nodes of each side.
-        private List<(int[] Nodes, double[] Stiffness)> InfiniteElements(SolverMesh mesh, Elasticity[] materials, double[] loads)
+        private List<(int[] Nodes, int Material, double[] Stiffness)> InfiniteElements(SolverMesh mesh, Elasticity[] materials, double[] loads)
         {
-            var found = new List<(int[] Nodes, double[] Stiffness)>();
+            var found = new List<(int[] Nodes, int Material, double[] Stiffness)>();
             var infinite = Conditions.Where(c => c.Kind == ConditionKind.Infinite).ToList();
             if (infinite.Count == 0) return found;
 
@@ -189,8 +189,9 @@ namespace FEMaster.Core
 
                     int[] side = mesh.Side(a, b);
                     var ke = new double[side.Length * side.Length * 4];
-                    InfiniteElement.Stiffness(p, q, pole, materials[LayerAt((p.Y + q.Y + inside.Y) / 3)], Thickness, axisymmetric, ke);
-                    found.Add((side, ke));
+                    int material = LayerAt((p.Y + q.Y + inside.Y) / 3);
+                    InfiniteElement.Stiffness(p, q, pole, materials[material], Thickness, axisymmetric, ke);
+                    found.Add((side, material, ke));
                 }
             }
             return found;

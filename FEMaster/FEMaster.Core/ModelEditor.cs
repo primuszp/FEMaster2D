@@ -41,15 +41,19 @@ namespace FEMaster.Core
         }
 
         /// <summary>Runs one undoable edit. If it throws, the model stays as it was.</summary>
-        public void Apply(Action<Model> edit)
+        /// <param name="keepResults">True if the edit does not change what the solver computes.</param>
+        public void Apply(Action<Model> edit, bool keepResults = false)
         {
             var next = Model.Snapshot();
-            next.ClearResults();
+            if (!keepResults) next.ClearResults();
             edit(next);
 
             undo.Add(Model);
             if (undo.Count > MaxUndo) undo.RemoveAt(0);
             redo.Clear();
+            // the results of many time steps take too much memory to keep a hundred of them
+            if (!keepResults)
+                foreach (var m in undo.Where(m => m.TimeSteps.Length > 1)) m.ClearResults();
             Model = next;
             Changed?.Invoke();
         }
