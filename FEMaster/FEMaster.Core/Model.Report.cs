@@ -18,6 +18,8 @@ namespace FEMaster.Core
             foreach (var r in Regions) sb.AppendLine($"Material in outline {r.Contour + 1}: E = {r.YoungModulus}, nu = {r.PoissonRatio}");
             foreach (var l in Layers.Where(l => l.Bond != null)) sb.AppendLine($"Bond at y = {l.Top}: {l.Bond}");
             foreach (var r in Regions.Where(r => r.Bond != null)) sb.AppendLine($"Bond around outline {r.Contour + 1}: {r.Bond}");
+            foreach (var l in Layers.Where(l => l.Friction != null)) sb.AppendLine($"Friction at y = {l.Top}: {l.Friction}");
+            foreach (var r in Regions.Where(r => r.Friction != null)) sb.AppendLine($"Friction around outline {r.Contour + 1}: {r.Friction}");
             if (Materials.Any(HasBodyForce)) sb.AppendLine($"Gravity: {Gravity} downwards; rotation: {Rotation}; densities: {string.Join(", ", Materials.Select(m => m.Density))}");
             var materials = Materials;
             for (int i = 0; i < materials.Length; i++)

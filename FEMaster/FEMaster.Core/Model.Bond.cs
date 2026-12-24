@@ -29,14 +29,14 @@ namespace FEMaster.Core
             return largest;
         }
 
-        private readonly record struct Sliding(int Element1, int Element2, int A, int B, double Bond);
+        private readonly record struct Sliding(int Element1, int Element2, int A, int B, double Bond, double? Friction);
 
         // Sides between two materials that are not fully bonded.
         private List<Sliding> SlidingSides()
         {
             var found = new List<Sliding>();
-            var bonds = Materials.Select(m => m.Bond).ToArray();
-            if (bonds.Skip(1).All(b => b == null)) return found;
+            var materials = Materials;
+            if (materials.Skip(1).All(m => m.Bond == null && m.Friction == null)) return found;
 
             var open = new Dictionary<(int, int), int>();
             for (int i = 0; i < ElementsNo * 3; i++)
@@ -45,15 +45,17 @@ namespace FEMaster.Core
                 var key = a < b ? (a, b) : (b, a);
                 if (!open.Remove(key, out int other)) { open[key] = i / 3; continue; }
                 int m1 = MaterialOf(other), m2 = MaterialOf(i / 3);
-                if (m1 != m2 && Bond(m1, m2) is { } bond) found.Add(new Sliding(other, i / 3, key.Item1, key.Item2, bond));
+                if (m1 == m2) continue;
+                double? bond = Weaker(m1, m2, m => m.Bond), friction = Weaker(m1, m2, m => m.Friction);
+                if (bond != null || friction != null) found.Add(new Sliding(other, i / 3, key.Item1, key.Item2, bond ?? 0, friction));
             }
             return found;
 
             // The bond of a layer is that of its top; the bond of an outline goes all around it. The weaker one counts.
-            double? Bond(int m1, int m2)
+            double? Weaker(int m1, int m2, Func<Material, double?> value)
             {
-                if (Math.Max(m1, m2) <= Layers.Length) return bonds[Math.Max(m1, m2)];
-                return new[] { m1, m2 }.Where(m => m > Layers.Length).Min(m => bonds[m]);
+                if (Math.Max(m1, m2) <= Layers.Length) return value(materials[Math.Max(m1, m2)]);
+                return new[] { m1, m2 }.Where(m => m > Layers.Length).Min(m => value(materials[m]));
             }
         }
 
@@ -61,13 +63,14 @@ namespace FEMaster.Core
         private IEnumerable<Part> Bonds(SolverMesh mesh, List<Sliding> sliding)
         {
             var springs = new Dictionary<(int, int), double[]>();
+            var contacts = new Dictionary<(int, int), List<ContactPart.Face>>();
             var directions = sliding.Count > 0 ? new BorderDirections(this) : null;
             foreach (var s in sliding)
             {
                 int[] one = OwnSide(s, s.Element1), two = OwnSide(s, s.Element2);
                 double length = Distance(s.A, s.B), ra = Nodes[s.A].X, rb = Nodes[s.B].X;
                 // stiff enough to add no visible softness, and far from the limits of the arithmetic
-                double across = 1e3 * Math.Max(Stiffest(s.Element1), Stiffest(s.Element2)) / length;
+                double across = 1e3 * Math.Max(Young(s.Element1), Young(s.Element2)) / length;
                 double[] share = one.Length == 3 ? new[] { 1 / 6.0, 1 / 6.0, 4 / 6.0 } : new[] { 0.5, 0.5 };
                 for (int i = 0; i < one.Length; i++)
                 {
@@ -82,6 +85,18 @@ namespace FEMaster.Core
                     }
                     var (nx, ny) = directions.Normal(s, mesh.Nodes[one[i]]);
                     double along = s.Bond * length * share[i] * width, normal = across * length * share[i] * widthAcross;
+                    if (s.Friction is { } friction)
+                    {
+                        // from the first element to the second
+                        Node corner = Nodes[Enumerable.Range(s.Element1 * 3, 3).Select(CornerNode).First(n => n != s.A && n != s.B)];
+                        if ((Nodes[s.A].X - corner.X) * nx + (Nodes[s.A].Y - corner.Y) * ny < 0) (nx, ny) = (-nx, -ny);
+                        var (key, sign) = one[i] < two[i] ? ((one[i], two[i]), 1) : ((two[i], one[i]), -1);
+                        if (!contacts.TryGetValue(key, out var faces)) contacts[key] = faces = new List<ContactPart.Face>();
+                        // stiff enough next to the softer side; more makes the balance harder to find, and rounding visible if the other side is very stiff
+                        double softer = 0.1 * Math.Min(Young(s.Element1), Young(s.Element2)) / Math.Max(Young(s.Element1), Young(s.Element2));
+                        faces.Add(new ContactPart.Face(sign * nx, sign * ny, normal * softer, friction));
+                        continue;
+                    }
                     if (!springs.TryGetValue((one[i], two[i]), out var k)) springs[(one[i], two[i])] = k = new double[3];
                     k[0] += along * ny * ny + normal * nx * nx;
                     k[1] += (normal - along) * nx * ny;
@@ -99,7 +114,9 @@ namespace FEMaster.Core
                 }, null);
             }
 
-            double Stiffest(int element) => Materials[MaterialOf(element)].YoungModulus;
+            foreach (var (pair, faces) in contacts) yield return new ContactPart(pair.Item1, pair.Item2, Materials.Length, faces);
+
+            double Young(int element) => Materials[MaterialOf(element)].YoungModulus;
 
             // The two ends of the side as this element sees them, and its middle.
             int[] OwnSide(Sliding s, int element)

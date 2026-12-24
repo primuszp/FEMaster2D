@@ -20,6 +20,12 @@ namespace FEMaster.Core
         /// 0 = slides freely, null = fully bonded. The two sides never open or overlap.
         /// </summary>
         public double? Bond { get; init; }
+
+        /// <summary>
+        /// Friction coefficient of the same border instead of a bond: the sides can open, and hold each other only while they are pressed together.
+        /// 0 = smooth, null = no such contact.
+        /// </summary>
+        public double? Friction { get; init; }
     }
 
     /// <summary>

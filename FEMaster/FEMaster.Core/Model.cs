@@ -338,6 +338,10 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("The density cannot be negative.");
             if (l.Bond is { } bond && !(bond >= 0 && double.IsFinite(bond)))
                 throw new InvalidOperationException("A bond cannot be negative; leave it empty for a full bond.");
+            if (l.Friction is { } friction && !(friction >= 0 && double.IsFinite(friction)))
+                throw new InvalidOperationException("A friction coefficient cannot be negative; leave it empty if the materials cannot open or slide.");
+            if (l.Bond != null && l.Friction != null)
+                throw new InvalidOperationException("A border has either a bond or friction, not both: leave one of them empty.");
             l.Plasticity.Validate(l, ProblemType);
             var t = l.Thermal;
             if (!(t.Conductivity >= 0 && t.Capacity >= 0 && t.C1 >= 0 && t.C2 >= 0) || !double.IsFinite(t.Conductivity + t.Capacity + t.Expansion + t.C1 + t.C2 + t.Reference))

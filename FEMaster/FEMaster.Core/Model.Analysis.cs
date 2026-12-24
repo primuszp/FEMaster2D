@@ -43,7 +43,7 @@ namespace FEMaster.Core
             => acting.TryGetValue(curve, out var known) ? known : acting[curve] = new Acting(new double[nDof], new double[nDof]);
 
         /// <summary>True if there is a time to follow and something that changes in it: loads, relaxation, heat, or a body that yields.</summary>
-        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Materials.Any(m => m.Relaxation.Length > 0 || m.Plasticity.IsSet));
+        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Materials.Any(m => m.Relaxation.Length > 0 || m.Plasticity.IsSet || m.Friction > 0));
 
         /// <summary>Takes the results of another time step as those of the model.</summary>
         public void ShowTimeStep(int index)
@@ -125,6 +125,9 @@ namespace FEMaster.Core
             var yields = Materials.Select(m => m.Plasticity.IsSet).ToArray();
             if (HasTwoWheels && Enumerable.Range(0, ElementsNo).Any(i => yields[MaterialOf(i)]))
                 throw new InvalidOperationException("The second wheel is added to the first one, which is only right for elastic materials: take out the yielding, or use one wheel.");
+
+            if (HasTwoWheels && Materials.Any(m => m.Friction != null))
+                throw new InvalidOperationException("The second wheel is added to the first one, which is not right where materials can open or slip with friction: use bonds, or one wheel.");
 
             var expansion = Materials.Select(m => m.Thermal.Expansion).ToArray();
             if (HasTwoWheels && Regions.Length > 0)
@@ -236,7 +239,7 @@ namespace FEMaster.Core
             }
 
             var yielding = parts.OfType<YieldingPart>().ToList();
-            var solver = yielding.Count > 0 ? new YieldSolver(parts, free, (p, scale) => Factor(order, p, scale, free)) : null;
+            var solver = parts.Any(p => p is SteppedPart) ? new YieldSolver(parts, free, (p, scale) => Factor(order, p, scale, free)) : null;
             foreach (var point in yielding.SelectMany(p => p.Points)) point.FreeBefore = 0;
             var before = new double[free.Length]; // loads at the end of the last step
 
@@ -321,8 +324,9 @@ namespace FEMaster.Core
                     u = solver.Displacements;
                     if (borne < 1)
                     {
-                        Failure = steps.Count == 1 || steps[s].Time == 0 ? $"The body fails at {borne:0.0%} of the load. The results are those at that load."
-                            : $"The body fails at time {steps[s].Time - (1 - borne) * steps[s].Step:G5}. The results end before that.";
+                        string what = parts.Any(p => p is ContactPart) ? "The body fails, or a part of it comes loose," : "The body fails";
+                        Failure = steps.Count == 1 || steps[s].Time == 0 ? $"{what} at {borne:0.0%} of the load. The results are those at that load."
+                            : $"{what} at time {steps[s].Time - (1 - borne) * steps[s].Step:G5}. The results end before that.";
                         if (s > 0) break; // the last moment it could bear is there already
                         loads = before.Zip(loads, (a, b) => a + borne * (b - a)).ToArray();
                     }
@@ -476,10 +480,11 @@ namespace FEMaster.Core
 
             double[] forces = Forces(parts, u.Length), plastic = null;
             var ue = new double[mesh.PerElement * 2];
+            foreach (var p in parts.OfType<SteppedPart>())
+                for (int c = 0; c < p.Forces.Length; c++) forces[p.Nodes[c / 2] * 2 + c % 2] -= p.Forces[c];
             foreach (var p in parts.OfType<YieldingPart>())
             {
                 plastic ??= new double[ElementsNo * 3];
-                for (int c = 0; c < p.Forces.Length; c++) forces[p.Nodes[c / 2] * 2 + c % 2] -= p.Forces[c];
                 foreach (var points in p.Points.GroupBy(point => point.Element))
                 {
                     int i = points.Key;

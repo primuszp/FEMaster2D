@@ -20,6 +20,7 @@
 %!yield 3 0 0 0.02 25 0
 %!density 4 2E-09
 %!yield 4 0 0 0.02 22 0
+%!friction 5 0.35
 %!density 5 7.85E-09
 %!density 6 7.85E-09
 %!contour 0 0 75 0 75 120 25 120 0 120

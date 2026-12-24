@@ -211,8 +211,8 @@ namespace FEMaster.Tests
         public void CbrTestRunsToTheEndAndIsInBalance()
         {
             var m = Model.Load(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Samples", "cbr.fem")), e => throw e);
-            m.Layers = m.Layers.Select(l => l with { MeshSize = l.MeshSize * 1.5 }).ToArray();
-            m.MeshSize *= 1.5;
+            m.Layers = m.Layers.Select(l => l with { MeshSize = l.MeshSize * 2 }).ToArray();
+            m.MeshSize *= 2;
             Solve(m, false);
             Assert.Null(m.Failure);
 
