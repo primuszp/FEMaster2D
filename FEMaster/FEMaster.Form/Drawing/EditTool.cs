@@ -311,7 +311,7 @@ namespace FEMaster.Form.Drawing
             else
             {
                 var box = Box(pressed, cursor);
-                var inside = Enumerable.Range(0, mesh.NodeScreen.Length).Where(i => ((RectangleF)box).Contains(mesh.NodeScreen[i]));
+                var inside = Enumerable.Range(0, Math.Min(mesh.NodeScreen.Length, editor.Model.NodesNo)).Where(i => ((RectangleF)box).Contains(mesh.NodeScreen[i]));
                 Select(add ? Selection.Concat(inside) : inside);
             }
         }

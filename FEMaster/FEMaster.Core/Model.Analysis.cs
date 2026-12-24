@@ -46,6 +46,7 @@ namespace FEMaster.Core
             CornerStresses = step.CornerStresses;
             Reactions = step.Reactions;
             Temperatures = step.Temperatures;
+            Split = step.Split;
             Deformations = step.Deformations; // last: HasResults depends on it
         }
 
@@ -56,7 +57,8 @@ namespace FEMaster.Core
             if (AnalysisTime == 0 && Conditions.Any(c => c.Curve > 0))
                 throw new InvalidOperationException("A load or temperature follows a time curve, so the analysis needs an analysis time.");
 
-            var mesh = new SolverMesh(this);
+            var sliding = SlidingSides();
+            var mesh = new SolverMesh(this, sliding.Select(s => (s.A, s.B)).ToList());
             int nDof = mesh.Nodes.Length * 2;
             var materials = Materials.Select(m => new Elasticity(m.YoungModulus, m.PoissonRatio, ProblemType)).ToArray();
 
@@ -88,8 +90,11 @@ namespace FEMaster.Core
             var isFixed = new bool[nDof];
             foreach (var support in Supports)
             {
-                if (support.RestraintX == 1) isFixed[support.NodeNo * 2 - 2] = true;
-                if (support.RestraintY == 1) isFixed[support.NodeNo * 2 - 1] = true;
+                foreach (int n in mesh.AllOf(support.NodeNo - 1))
+                {
+                    if (support.RestraintX == 1) isFixed[n * 2] = true;
+                    if (support.RestraintY == 1) isFixed[n * 2 + 1] = true;
+                }
             }
             if (QuadraticElements && SupportsNo > 0)
             {
@@ -141,6 +146,7 @@ namespace FEMaster.Core
                 }
                 parts.Add(new Part(nodes, material, ke, forces));
             }
+            parts.AddRange(Bonds(mesh, sliding));
             parts.AddRange(InfiniteElements(mesh, materials, Enumerable.Range(0, nDof).Select(i => loadsOf.Values.Sum(l => l[i])).ToArray()));
 
             var steps = FollowInTime(mesh, materials, parts, free, isFixed, loadsOf);
@@ -161,10 +167,10 @@ namespace FEMaster.Core
         private List<TimeStep> FollowInTime(SolverMesh mesh, Elasticity[] materials,
             List<Part> parts, bool[] free, bool[] isFixed, SortedDictionary<int, double[]> loadsOf)
         {
-            var order = NestedDissection.Order(mesh.Nodes, mesh.Connectivity, mesh.PerElement);
-            var relaxation = Materials.Select(m => m.Relaxation).ToArray();
+            var order = mesh.Order();
+            var relaxation = Materials.Select(m => m.Relaxation).Append(Array.Empty<PronyTerm>()).ToArray(); // the last one is for the bonds, which stay as they are
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
-            var thermal = Materials.Select(m => m.Thermal).ToArray();
+            var thermal = Materials.Select(m => m.Thermal).Append(default).ToArray();
             foreach (var part in parts)
             {
                 int size = part.Nodes.Length * 2 + (part.Expansion != null ? 3 : 0);
@@ -189,7 +195,10 @@ namespace FEMaster.Core
                 int corners = part.IsSide ? 2 : 3;
                 double mean = 0;
                 for (int i = 0; i < corners; i++)
-                    mean += (temperatures[Math.Max(s - 1, 0)][part.Nodes[i]] + temperatures[s][part.Nodes[i]]) / (2 * corners);
+                {
+                    int n = mesh.OriginOf(part.Nodes[i]);
+                    mean += (temperatures[Math.Max(s - 1, 0)][n] + temperatures[s][n]) / (2 * corners);
+                }
                 return steps[s].Step / thermal[part.Material].Shift(mean);
             }).ToArray();
 
@@ -243,7 +252,7 @@ namespace FEMaster.Core
                     if (part.Expansion == null) continue;
                     for (int i = 0; i < 3; i++)
                     {
-                        double strain = thermal[part.Material].Expansion * (temperatures[s][part.Nodes[i]] - InitialTemperature);
+                        double strain = thermal[part.Material].Expansion * (temperatures[s][mesh.OriginOf(part.Nodes[i])] - InitialTemperature);
                         part.Present[dofs + i] = strain;
                         part.Effective[dofs + i] += held[part.Material] * strain;
                         for (int k = 0; k < terms.Length; k++)
@@ -351,7 +360,7 @@ namespace FEMaster.Core
             }
             var factor = SparseCholesky.Factor(nFree, rows, cols, values, count)
                 ?? throw new InvalidOperationException(
-                    "The structure can move freely: add supports, or connect the loose parts of the mesh.");
+                    "The structure can move freely: add supports, connect the loose parts of the mesh, or give a bond to a part that slides away.");
 
             return loads =>
             {
@@ -399,7 +408,9 @@ namespace FEMaster.Core
                     reactions[side.B * 2 + d] += reactions[middle * 2 + d] / 2;
                 }
             }
-            return new TimeStep(time, isLoaded, u.AsSpan(0, NodesNo * 2).ToArray(), reactions.AsSpan(0, NodesNo * 2).ToArray(), strains, stresses, temperatures);
+            int entries = NodesNo + (mesh.Split?.Origins.Length ?? 0);
+            for (int i = NodesNo * 2; i < entries * 2; i++) reactions[mesh.OriginOf(i / 2) * 2 + i % 2] += reactions[i];
+            return new TimeStep(time, isLoaded, u.AsSpan(0, entries * 2).ToArray(), reactions.AsSpan(0, NodesNo * 2).ToArray(), strains, stresses, temperatures) { Split = mesh.Split };
 
             // The free strain at the corners; a constant strain gets the mean of them.
             void AddFree(Part p, double[] values, Span<double> strain, int sign)

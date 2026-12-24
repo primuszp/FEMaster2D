@@ -76,6 +76,9 @@ namespace FEMaster.Form
         [Category("Outline"), DisplayName("Own material"), Description(Help)]
         public bool HasOwnMaterial { get => true; set { if (!value) editor.SetRegion(contour, null); } }
 
+        [Category("Outline"), DisplayName("Bond"), Description("Shear stress that makes the shape slip by one unit of length on its neighbours, in MPa/mm for example. 0 = slides freely, empty = fully bonded.")]
+        public double? Bond { get => Material.Bond; set => Material = Material with { Bond = value }; }
+
         [Category("Outline"), DisplayName("Element size"), Description("Largest element size in the outline; 0 = as in the project.")]
         public double MeshSize { get => Material.MeshSize; set => Material = Material with { MeshSize = value }; }
     }
@@ -109,13 +112,14 @@ namespace FEMaster.Form
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
         public LayerRow[] Layers
         {
-            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Relaxation = RelaxationRow.From(l.Relaxation),
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, Relaxation = RelaxationRow.From(l.Relaxation),
                 Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
                 C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
             set => editor.Apply(m =>
             {
                 m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize) 
                 {
+                    Bond = r.Bond,
                     Relaxation = RelaxationRow.ToTerms(r.Relaxation),
                     Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
                 }).ToArray();
@@ -205,6 +209,9 @@ namespace FEMaster.Form
 
         [DisplayName("Element size"), Description("Largest element size in the layer; 0 = as in the project.")]
         public double MeshSize { get; set; }
+
+        [DisplayName("Bond at the top"), Description("Shear stress that makes the layer slip by one unit of length under the one above, in MPa/mm for example. 0 = slides freely, empty = fully bonded.")]
+        public double? Bond { get; set; }
 
         [Description("Viscoelastic material: shares of Young's modulus that fade away with time. Empty = elastic.")]
         public RelaxationRow[] Relaxation { get; set; } = Array.Empty<RelaxationRow>();

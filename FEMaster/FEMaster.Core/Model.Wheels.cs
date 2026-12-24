@@ -27,13 +27,17 @@ namespace FEMaster.Core
             }
 
             var u = (double[])single.Deformations.Clone();
-            for (int i = 0; i < NodesNo; i++)
+            // where layers slide, each copy of a node moves with the elements of its own layer
+            var materialOf = new int?[u.Length / 2];
+            for (int i = 0; single.Split != null && i < ElementsNo * 3; i++) materialOf[single.Split.Corners[i]] = MaterialOf(i / 3);
+            for (int i = 0; i < materialOf.Length; i++)
             {
-                double offset = Nodes[i].X - WheelSpacing;
-                var (element, weights) = find.At(Math.Abs(offset), Nodes[i].Y, null);
+                var node = Nodes[single.Split?.OriginOf(i) ?? i];
+                double offset = node.X - WheelSpacing;
+                var (element, weights) = find.At(Math.Abs(offset), node.Y, materialOf[i]);
                 for (int k = 0; k < 3; k++)
                 {
-                    int n = CornerNode(element * 3 + k);
+                    int n = single.Split?.Corners[element * 3 + k] ?? CornerNode(element * 3 + k);
                     u[i * 2] += Math.Sign(offset) * weights[k] * single.Deformations[n * 2];
                     u[i * 2 + 1] += weights[k] * single.Deformations[n * 2 + 1];
                 }
@@ -62,7 +66,7 @@ namespace FEMaster.Core
             }
 
             // the reactions of a ring have no meaning in this plane
-            return new TimeStep(single.Time, single.IsLoaded, u, new double[NodesNo * 2], strains, stresses, single.Temperatures);
+            return new TimeStep(single.Time, single.IsLoaded, u, new double[NodesNo * 2], strains, stresses, single.Temperatures) { Split = single.Split };
         }
 
         /// <summary>Finds the element at a point, with the help of a grid of cells.</summary>

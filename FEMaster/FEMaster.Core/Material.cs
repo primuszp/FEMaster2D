@@ -9,6 +9,12 @@ namespace FEMaster.Core
         public PronyTerm[] Relaxation { get; init; } = Array.Empty<PronyTerm>();
 
         public Thermal Thermal { get; init; }
+
+        /// <summary>
+        /// Shear stress that moves the material by one unit of length on its neighbour: at the top of a layer, or all around an outline.
+        /// 0 = slides freely, null = fully bonded. The two sides never open or overlap.
+        /// </summary>
+        public double? Bond { get; init; }
     }
 
     /// <summary>
@@ -27,6 +33,7 @@ namespace FEMaster.Core
         {
             Relaxation = m.Relaxation;
             Thermal = m.Thermal;
+            Bond = m.Bond;
         }
     }
 

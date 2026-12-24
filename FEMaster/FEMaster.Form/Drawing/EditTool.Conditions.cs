@@ -9,8 +9,6 @@ namespace FEMaster.Form.Drawing
     // Supports and loads: point at an edge or corner, click, done.
     public sealed partial class EditTool
     {
-        private const double SmoothTurn = 20 * Math.PI / 180; // edges that turn less belong to one curve
-
         // Outlines of a mesh that was not generated here
         private Model outlinesOf;
         private (double X, double Y)[][] meshOutlines;
@@ -67,7 +65,7 @@ namespace FEMaster.Form.Drawing
             if (kind is ConditionKind.Support or ConditionKind.Force)
                 for (int c = 0; c < outlines.Length; c++)
                     for (int i = 0; i < outlines[c].Length; i++)
-                        if (Near(outlines[c][i], location) && IsCorner(outlines[c], i)) return new Condition(kind, c, i, 0, x, y);
+                        if (Near(outlines[c][i], location) && MeshGenerator.IsCorner(outlines[c], i)) return new Condition(kind, c, i, 0, x, y);
 
             double best = HitRadius + 3 * UiScale;
             Condition found = null;
@@ -90,17 +88,9 @@ namespace FEMaster.Form.Drawing
         private static (int First, int Count) SmoothRun((double X, double Y)[] outline, int edge)
         {
             int n = outline.Length, first = edge, count = 1;
-            while (count < n && !IsCorner(outline, first)) { first = (first + n - 1) % n; count++; }
-            while (count < n && !IsCorner(outline, (first + count) % n)) count++;
-            return count == n && !IsCorner(outline, first) ? (0, n) : (first, count);
-        }
-
-        private static bool IsCorner((double X, double Y)[] outline, int i)
-        {
-            int n = outline.Length;
-            var (a, b, c) = (outline[(i + n - 1) % n], outline[i], outline[(i + 1) % n]);
-            double ux = b.X - a.X, uy = b.Y - a.Y, vx = c.X - b.X, vy = c.Y - b.Y;
-            return Math.Abs(Math.Atan2(ux * vy - uy * vx, ux * vx + uy * vy)) > SmoothTurn;
+            while (count < n && !MeshGenerator.IsCorner(outline, first)) { first = (first + n - 1) % n; count++; }
+            while (count < n && !MeshGenerator.IsCorner(outline, (first + count) % n)) count++;
+            return count == n && !MeshGenerator.IsCorner(outline, first) ? (0, n) : (first, count);
         }
 
         private Condition Existing(Condition target)

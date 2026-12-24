@@ -89,7 +89,7 @@ namespace FEMaster.Core
 
         #region Results
 
-        /// <summary>Ux, Uy per node.</summary>
+        /// <summary>Ux, Uy per node, then those of the copies in <see cref="Split"/>.</summary>
         public double[] Deformations { get; private set; }
 
         /// <summary>Support forces Rx, Ry per node.</summary>
@@ -155,12 +155,12 @@ namespace FEMaster.Core
                 corners = new double[ElementsNo * 3];
                 for (int i = 0; i < corners.Length; i++)
                 {
-                    int n = CornerNode(i);
                     if (type == ResultType.Temperature)
                     {
-                        corners[i] = Limit(Temperatures[n]);
+                        corners[i] = Limit(Temperatures[CornerNode(i)]);
                         continue;
                     }
+                    int n = EntryOf(i);
                     double x = Deformations[n * 2], y = Deformations[n * 2 + 1];
                     corners[i] = Limit(type == ResultType.Ux ? x : type == ResultType.Uy ? y : Math.Sqrt(x * x + y * y));
                 }
@@ -212,6 +212,7 @@ namespace FEMaster.Core
         public void ClearResults()
         {
             Deformations = Reactions = CornerStrains = CornerStresses = Temperatures = null;
+            Split = null;
             TimeSteps = Array.Empty<TimeStep>();
         }
 
@@ -413,6 +414,8 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("Poisson's ratio must be between -1 and 0.5 (below 0.5 unless plane stress).");
             if (!(l.MeshSize >= 0) || double.IsInfinity(l.MeshSize))
                 throw new InvalidOperationException("The element size cannot be negative.");
+            if (l.Bond is { } bond && !(bond >= 0 && double.IsFinite(bond)))
+                throw new InvalidOperationException("A bond cannot be negative; leave it empty for a full bond.");
             var t = l.Thermal;
             if (!(t.Conductivity >= 0 && t.Capacity >= 0 && t.C1 >= 0 && t.C2 >= 0) || !double.IsFinite(t.Conductivity + t.Capacity + t.Expansion + t.C1 + t.C2 + t.Reference))
                 throw new InvalidOperationException("Heat conductivity, heat capacity and the WLF constants cannot be negative.");
@@ -434,6 +437,9 @@ namespace FEMaster.Core
             sb.AppendLine($"Material: E = {YoungModulus}, nu = {PoissonRatio}");
             foreach (var l in Layers) sb.AppendLine($"Material below y = {l.Top}: E = {l.YoungModulus}, nu = {l.PoissonRatio}");
             foreach (var r in Regions) sb.AppendLine($"Material in outline {r.Contour + 1}: E = {r.YoungModulus}, nu = {r.PoissonRatio}");
+            foreach (var l in Layers.Where(l => l.Bond != null)) sb.AppendLine($"Bond at y = {l.Top}: {l.Bond}");
+            foreach (var r in Regions.Where(r => r.Bond != null)) sb.AppendLine($"Bond around outline {r.Contour + 1}: {r.Bond}");
+            if (Split != null) sb.AppendLine($"Largest slip: {Split.Origins.Distinct().Max(SlipAt)}");
             if (QuadraticElements) sb.AppendLine("Six-node elements; stresses and strains are those in the middle of the element");
             if (HasTwoWheels) sb.AppendLine($"Two wheels, {WheelSpacing} apart; x = distance from the first, towards the second; z = across");
             sb.AppendLine("Number of Nodes: " + NodesNo);
@@ -572,6 +578,7 @@ namespace FEMaster.Core
             var regions = new List<Region>();
             var curves = new List<TimeCurve>();
             var thermals = new List<(int Material, Thermal Values)>();
+            var bonds = new List<(int Material, double Value)>();
             var relaxations = new List<(int Material, PronyTerm[] Terms)>();
             var lines = new Queue<(int No, string Text)>();
             int lineNo = 0;
@@ -599,6 +606,12 @@ namespace FEMaster.Core
                 else if (material <= layers.Count) layers[material - 1] = layers[material - 1] with { Relaxation = terms };
                 else if (material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Relaxation = terms };
                 else throw new InvalidDataException("A relaxation refers to a material that does not exist.");
+            }
+            foreach (var (material, value) in bonds)
+            {
+                if (material >= 1 && material <= layers.Count) layers[material - 1] = layers[material - 1] with { Bond = value };
+                else if (material > layers.Count && material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Bond = value };
+                else throw new InvalidDataException("A bond refers to a material that does not exist.");
             }
             model.Layers = layers.ToArray();
             if (regions.Any(r => r.Contour >= contours.Count) || regions.Select(r => r.Contour).Distinct().Count() < regions.Count)
@@ -699,6 +712,7 @@ namespace FEMaster.Core
                 else if (parts.Length is 7 or 8 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
                     layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
+                else if (parts.Length == 3 && parts[0] == "bond") bonds.Add((Count(parts[1]), Number(parts[2])));
                 else if (parts.Length == 5 && parts[0] == "region")
                     regions.Add(new Region(Count(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
                 else if (parts.Length >= 7 && parts.Length % 2 == 1 && parts[0] == "contour")
@@ -753,6 +767,12 @@ namespace FEMaster.Core
             foreach (var t in Materials.Select(m => m.Thermal))
             {
                 if (t != default) Line($"{Directive}thermal {material} {t.Conductivity:R} {t.Capacity:R} {t.Expansion:R} {t.C1:R} {t.C2:R} {t.Reference:R}");
+                material++;
+            }
+            material = 0;
+            foreach (var bond in Materials.Select(m => m.Bond))
+            {
+                if (bond != null) Line($"{Directive}bond {material} {bond:R}");
                 material++;
             }
             material = 0;

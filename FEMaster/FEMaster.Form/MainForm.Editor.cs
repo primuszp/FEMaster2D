@@ -440,7 +440,8 @@ namespace FEMaster.Form
                 int i = editTool.Selection.First();
                 var (x, y) = Names.Axes(model);
                 statusLabel.Text = $"Node {i + 1}   u{x}={model.Deformations[2 * i]:G4}   u{y}={model.Deformations[2 * i + 1]:G4}" +
-                    $"   R{x}={model.Reactions[2 * i]:G4}   R{y}={model.Reactions[2 * i + 1]:G4}";
+                    $"   R{x}={model.Reactions[2 * i]:G4}   R{y}={model.Reactions[2 * i + 1]:G4}" +
+                    (model.SlipAt(i) is { } slip ? $"   slip={slip:G4}" : "");
             }
             else if (meshEntity.SelectedElement >= 0) statusLabel.Text = DescribeElement(meshEntity.SelectedElement);
         }
