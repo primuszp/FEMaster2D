@@ -20,6 +20,7 @@ namespace FEMaster.Form.Drawing
         Fixed,
         FixX,
         FixY,
+        Move,
         Force,
         Pressure,
         Infinite,

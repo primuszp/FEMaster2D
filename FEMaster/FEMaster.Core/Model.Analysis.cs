@@ -34,6 +34,13 @@ namespace FEMaster.Core
                 => (Nodes, Material, Stiffness, Expansion) = (nodes, material, stiffness, expansion);
         }
 
+        // Nodal forces, and displacements of supports, that change together.
+        private sealed record Acting(double[] Loads, double[] Moves);
+
+        // By the number of the curve they follow.
+        private static Acting ActingOn(SortedDictionary<int, Acting> acting, int curve, int nDof)
+            => acting.TryGetValue(curve, out var known) ? known : acting[curve] = new Acting(new double[nDof], new double[nDof]);
+
         /// <summary>True if there is a time to follow and something that changes in it: loads, relaxation or heat.</summary>
         public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Materials.Any(m => m.Relaxation.Length > 0));
 
@@ -74,10 +81,8 @@ namespace FEMaster.Core
             var free = new bool[nDof];
             foreach (int n in mesh.Connectivity) free[n * 2] = free[n * 2 + 1] = true;
 
-            // loads that change together, by the number of their curve
-            var loadsOf = new SortedDictionary<int, double[]>();
-            double[] LoadsOf(int curve) => loadsOf.TryGetValue(curve, out var known) ? known : loadsOf[curve] = new double[nDof];
-            var loads = LoadsOf(0);
+            var acting = new SortedDictionary<int, Acting>();
+            var loads = ActingOn(acting, 0, nDof).Loads;
             foreach (var load in PointLoads)
             {
                 int dof = (load.NodeNo - 1) * 2;
@@ -105,9 +110,14 @@ namespace FEMaster.Core
                     for (int d = 0; d < 2; d++) isFixed[middle * 2 + d] = isFixed[a * 2 + d] && isFixed[b * 2 + d];
                 }
             }
-            ApplyConditions(mesh, isFixed, LoadsOf);
+            var isOnAxis = Enumerable.Range(0, nDof).Select(i => axisymmetric && i % 2 == 0 && mesh.Nodes[i / 2].X <= axis).ToArray();
+            ApplyConditions(mesh, isFixed, isOnAxis, acting);
             for (int i = 0; i < nDof; i++)
-                if (isFixed[i] || (axisymmetric && i % 2 == 0 && mesh.Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
+                if (isFixed[i] || isOnAxis[i]) free[i] = false; // no radial motion on the axis
+            bool hasBodyForces = Materials.Any(HasBodyForce);
+            if (hasBodyForces) ApplyBodyForces(mesh, ActingOn(acting, Lasting, nDof).Loads);
+            if (HasTwoWheels && (hasBodyForces || acting.Values.Any(a => a.Moves.Any(m => m != 0))))
+                throw new InvalidOperationException("Weight, rotation and moved supports would count twice with a second wheel: take them out, or use one wheel.");
 
             var expansion = Materials.Select(m => m.Thermal.Expansion).ToArray();
             if (HasTwoWheels && Regions.Length > 0)
@@ -147,9 +157,9 @@ namespace FEMaster.Core
                 parts.Add(new Part(nodes, material, ke, forces));
             }
             parts.AddRange(Bonds(mesh, sliding));
-            parts.AddRange(InfiniteElements(mesh, materials, Enumerable.Range(0, nDof).Select(i => loadsOf.Values.Sum(l => l[i])).ToArray()));
+            parts.AddRange(InfiniteElements(mesh, materials, acting));
 
-            var steps = FollowInTime(mesh, materials, parts, free, isFixed, loadsOf);
+            var steps = FollowInTime(mesh, materials, parts, free, isFixed, acting);
             if (HasTwoWheels)
             {
                 var find = new ElementFinder(this);
@@ -165,7 +175,7 @@ namespace FEMaster.Core
         // the exact solution for a displacement that changes evenly during a step, so long steps stay stable.
         // Free (thermal) strains are remembered in the same way. A warm part relaxes faster: its time runs faster.
         private List<TimeStep> FollowInTime(SolverMesh mesh, Elasticity[] materials,
-            List<Part> parts, bool[] free, bool[] isFixed, SortedDictionary<int, double[]> loadsOf)
+            List<Part> parts, bool[] free, bool[] isFixed, SortedDictionary<int, Acting> actingOn)
         {
             var order = mesh.Order();
             var relaxation = Materials.Select(m => m.Relaxation).Append(Array.Empty<PronyTerm>()).ToArray(); // the last one is for the bonds, which stay as they are
@@ -180,7 +190,8 @@ namespace FEMaster.Core
             }
 
             // a load curve that nothing follows must not make steps
-            var acting = loadsOf.Where(l => l.Key > 0 || loadsOf.Count == 1 || l.Value.Any(f => f != 0)).Select(l => (Curve: LoadCurve(l.Key), Loads: l.Value, l.Key)).ToList();
+            var acting = actingOn.Where(l => l.Key > 0 || actingOn.Count == 1 || l.Value.Loads.Any(f => f != 0) || l.Value.Moves.Any(m => m != 0))
+                .Select(l => (Curve: LoadCurve(l.Key), l.Value, l.Key)).ToList();
             var steps = Moments(relaxation, thermal, acting.Select(l => l.Key));
             var kept = Kept(steps);
             var temperatures = FollowHeat(steps);
@@ -205,7 +216,7 @@ namespace FEMaster.Core
             // The system depends on the length of the step only, unless the relaxation changes with the temperature.
             bool changing = (IsHeatingUp || HasMovingTemperature) && relaxation.Zip(thermal).Any(m => m.First.Length > 0 && m.Second.C1 != 0);
             // Equal steps differ by rounding, which float takes away.
-            var solvers = new Dictionary<(float, int), Func<double[], double[]>>();
+            var solvers = new Dictionary<(float, int), Func<double[], double[], double[]>>();
             (float, int) Key(int s) => ((float)steps[s].Step, changing ? s : 0);
             const int most = 64; // systems kept in memory
 
@@ -225,13 +236,17 @@ namespace FEMaster.Core
                     })) solvers[key] = ready;
                 }
 
-                var loads = new double[free.Length];
+                double[] loads = new double[free.Length], moves = new double[free.Length];
                 bool isLoaded = false;
-                foreach (var (curve, full, _) in acting)
+                foreach (var (curve, full, key) in acting)
                 {
                     double factor = steps[s].Factor(curve);
-                    isLoaded |= factor != 0;
-                    for (int i = 0; i < loads.Length; i++) loads[i] += factor * full[i];
+                    isLoaded |= factor != 0 && (key != Lasting || acting.Count == 1);
+                    for (int i = 0; i < loads.Length; i++)
+                    {
+                        loads[i] += factor * full.Loads[i];
+                        moves[i] += factor * full.Moves[i];
+                    }
                 }
                 double[] ownSteps = OwnSteps(s);
 
@@ -264,7 +279,7 @@ namespace FEMaster.Core
                     }
                 }
                 double[] past = Forces(parts, free.Length);
-                double[] u = solvers[Key(s)](past.Select((f, i) => loads[i] - f).ToArray());
+                double[] u = solvers[Key(s)](past.Select((f, i) => loads[i] - f).ToArray(), moves);
 
                 for (int p = 0; p < parts.Count; p++)
                 {
@@ -321,7 +336,7 @@ namespace FEMaster.Core
         }
 
         // Prepares the solution of the system in which the stiffness of each part is multiplied by its scale.
-        private static Func<double[], double[]> Factor(int[] order,
+        private static Func<double[], double[], double[]> Factor(int[] order,
             List<Part> parts, double[] scale, bool[] free)
         {
             var map = new int[free.Length];
@@ -362,13 +377,26 @@ namespace FEMaster.Core
                 ?? throw new InvalidOperationException(
                     "The structure can move freely: add supports, connect the loose parts of the mesh, or give a bond to a part that slides away.");
 
-            return loads =>
+            return (loads, moves) =>
             {
+                // what the moved supports push on the free nodes around them
+                loads = (double[])loads.Clone();
+                for (int p = 0; p < parts.Count; p++)
+                {
+                    int[] nodes = parts[p].Nodes;
+                    int n = nodes.Length * 2;
+                    for (int b = 0; b < n; b++)
+                    {
+                        double move = moves[nodes[b / 2] * 2 + b % 2];
+                        if (move == 0) continue;
+                        for (int a = 0; a < n; a++) loads[nodes[a / 2] * 2 + a % 2] -= scale[p] * parts[p].Stiffness[a * n + b] * move;
+                    }
+                }
                 var f = new double[nFree];
                 for (int i = 0; i < map.Length; i++)
                     if (map[i] >= 0) f[map[i]] = loads[i];
                 double[] solution = factor.Solve(f);
-                var u = new double[map.Length];
+                var u = (double[])moves.Clone();
                 for (int i = 0; i < map.Length; i++)
                     if (map[i] >= 0) u[i] = solution[map[i]];
                 return u;

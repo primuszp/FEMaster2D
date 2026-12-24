@@ -55,6 +55,7 @@ namespace FEMaster.Form.Drawing
                 EditMode.Fixed => (ConditionKind.Support, 1, 1),
                 EditMode.FixX => (ConditionKind.Support, 1, 0),
                 EditMode.FixY => (ConditionKind.Support, 0, 1),
+                EditMode.Move => (ConditionKind.Support, 0, 0), // the directions come with the values
                 EditMode.Force => (ConditionKind.Force, 0, 0),
                 EditMode.Infinite => (ConditionKind.Infinite, 1, 0),
                 EditMode.Temperature => (ConditionKind.Temperature, 0, 1),
@@ -104,12 +105,12 @@ namespace FEMaster.Form.Drawing
                 EditFailed?.Invoke(Outlines.Length == 0 ? "Draw an outline first." : "Click an edge or a corner of the outline.");
                 return;
             }
-            if (!HasValue(target))
+            if (!HasValue(target) && mode != EditMode.Move)
             {
                 bool remove = IsPlaced(target);
                 SetCondition(remove ? target with { X = 0, Y = 0 } : target);
             }
-            else EditCondition(Existing(target) ?? target);
+            else EditCondition(Existing(target) is { } present && present.Kind == target.Kind ? present : target);
         }
 
         private static bool IsLoad(Condition c) => c.Kind == ConditionKind.Force || c.Kind == ConditionKind.Pressure;
@@ -127,10 +128,10 @@ namespace FEMaster.Form.Drawing
                 fix[n].Any(s => s.RestraintX == 1) == (support.X != 0) && fix[n].Any(s => s.RestraintY == 1) == (support.Y != 0));
         }
 
-        /// <summary>Asks for new values of a load or temperature and stores them; zero removes the load.</summary>
+        /// <summary>Asks for new values of a load, temperature or support and stores them; zero removes the load.</summary>
         public void EditCondition(Condition load)
         {
-            if (HasValue(load) && AskLoad?.Invoke(load) is { } value)
+            if (load.Kind != ConditionKind.Infinite && AskLoad?.Invoke(load) is { } value)
                 SetCondition(value);
         }
 
@@ -139,7 +140,7 @@ namespace FEMaster.Form.Drawing
             Try(() => editor.Apply(m =>
             {
                 if (HasDrawing) { m.SetCondition(c); return; }
-                if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature)
+                if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature || c.IsMoved)
                     throw new InvalidOperationException("This needs a drawn outline; this mesh was imported without one.");
                 var outline = Outlines[c.Contour];
                 if (c.Kind == ConditionKind.Support) m.SetSupport(m.NodesOn(outline, c.First, c.Count), c.X != 0, c.Y != 0);
@@ -163,6 +164,7 @@ namespace FEMaster.Form.Drawing
                 ConditionKind.Pressure => "Click to set the pressure",
                 ConditionKind.Temperature => "Click to set the temperature",
                 ConditionKind.Infinite => IsPlaced(hover) ? "Click to end the ground here" : "Click to continue to infinity",
+                _ when mode == EditMode.Move => "Click to set the displacement",
                 _ when IsPlaced(hover) => "Click to remove the support",
                 _ => hover.X != 0 && hover.Y != 0 ? "Click to fix" : "Click to fix in " + (hover.X != 0 ? x : y)
             };
@@ -215,7 +217,7 @@ namespace FEMaster.Form.Drawing
                         }
                     break;
 
-                case ConditionKind.Support:
+                case ConditionKind.Support when !c.IsEmpty:
                     foreach (var (p, o) in stations)
                         Glyphs.Support(g, p, c.X != 0 ? new PointF(Sign(o.X, -1), 0) : new PointF(0, Sign(o.Y, 1)), true, color);
                     break;
@@ -252,6 +254,15 @@ namespace FEMaster.Form.Drawing
                     }
                     Label($"p = {c.X:G4}{Curve()}", 38);
                     break;
+            }
+
+            if (c.IsMoved)
+            {
+                double move = Math.Sqrt(c.MoveX * c.MoveX + c.MoveY * c.MoveY);
+                var (p, o) = stations[stations.Count / 2];
+                var along = new PointF((float)(c.MoveX / move), (float)(-c.MoveY / move));
+                Glyphs.Arrow(g, along.X * o.X + along.Y * o.Y < 0 ? Glyphs.Along(p, along, -34) : p, along, 34, Theme.Highlight);
+                Label($"u = {move:G4}{Curve()}", 46);
             }
 
             string Curve() => c.Curve > 0 ? " × " + editor.Model.Curves[c.Curve - 1].Name : "";

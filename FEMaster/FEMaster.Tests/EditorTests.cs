@@ -246,6 +246,43 @@ namespace FEMaster.Tests
         }
 
         [Fact]
+        public void MoveToolSetsAndChangesASupport()
+        {
+            tool.Mode = EditMode.Rectangle;
+            Click(0, 0); Click(100, 50);
+            tool.Mode = EditMode.Fixed;
+            Click(50, 0);
+            tool.Mode = EditMode.Move;
+            Condition asked = null;
+            tool.AskLoad = c => (asked = c) with { X = 0, Y = 1, MoveY = -2 };
+            tool.OnMouseMove(new MouseEventArgs(MouseButtons.None, 0, At(50, 50).X, At(50, 50).Y, 0));
+            Paint().Dispose(); // the hint for an edge without a support
+            Click(50, 50);
+            Assert.True(asked.IsEmpty);
+            Assert.Equal(new Condition(ConditionKind.Support, 0, 2, 1, 0, 1) { MoveY = -2 }, editor.Model.Conditions.Last());
+            Click(50, 0); // takes the place of the fixed support
+            Assert.Equal((1.0, 1.0), (asked.X, asked.Y));
+            Assert.Equal(2, editor.Model.Conditions.Length);
+            tool.AskLoad = c => c with { X = 0, Y = 0, MoveY = 0 };
+            Click(50, 0); // free again
+            Assert.Single(editor.Model.Conditions);
+            tool.Mode = EditMode.Infinite;
+            Click(0, 25);
+            tool.Mode = EditMode.Move;
+            tool.AskLoad = c => (asked = c) with { X = 1, Y = 1 };
+            Click(0, 25);
+            Assert.Equal(ConditionKind.Support, asked.Kind);
+            Assert.Null(failure);
+
+            editor.Apply(MeshGenerator.Generate);
+            editor.Model.Analyse();
+            Paint().Dispose();
+            var m = editor.Model;
+            Assert.Equal(-2, m.GetDeformationY(Array.FindIndex(m.Nodes, n => n.X == 100 && n.Y == 50)));
+            Assert.Null(failure);
+        }
+
+        [Fact]
         public void SlidingLayersAreDrawnApart()
         {
             tool.Mode = EditMode.Rectangle;

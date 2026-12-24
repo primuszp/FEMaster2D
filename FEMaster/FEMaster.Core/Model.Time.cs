@@ -23,8 +23,11 @@ namespace FEMaster.Core
 
         private static readonly TimeCurve Always = new TimeCurve("", 0, new[] { (0.0, 1.0) });
 
+        // Weight, rotation and moved supports without a curve are not taken off with the loads.
+        private const int Lasting = -1;
+
         // A load without a curve of its own is there from the start until it is taken off.
-        private TimeCurve LoadCurve(int curve) => curve > 0 ? Curves[curve - 1] : LoadDuration > 0
+        private TimeCurve LoadCurve(int curve) => curve > 0 ? Curves[curve - 1] : curve == 0 && LoadDuration > 0
             ? new TimeCurve("", 0, new[] { (0.0, 1.0), (LoadDuration, 1.0), (LoadDuration, 0.0) }) : Always;
 
         // Factor 0 is the temperature at the start and 1 the given one, so the zero of the scale does not matter.

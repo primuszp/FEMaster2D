@@ -60,7 +60,7 @@ namespace FEMaster.Core
 
         /// <summary>The material of the project, then those of the layers and of the regions.</summary>
         public Material[] Materials => Layers.Concat<Material>(Regions)
-            .Prepend(new Material(YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal }).ToArray();
+            .Prepend(new Material(YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal, Density = Density }).ToArray();
 
         /// <summary>
         /// Solves with six-node triangles, whose stress varies linearly, instead of three-node ones with constant stress.
@@ -395,6 +395,7 @@ namespace FEMaster.Core
             if (!(AnalysisTime >= 0 && LoadDuration >= 0) || double.IsInfinity(AnalysisTime + LoadDuration))
                 throw new InvalidOperationException("A time cannot be negative.");
             foreach (var curve in Curves) curve.Validate();
+            if (!double.IsFinite(Gravity) || !double.IsFinite(Rotation)) throw new InvalidOperationException("Gravity and rotation must be finite numbers.");
             if (!Layers.All(l => double.IsFinite(l.Top))) throw new InvalidOperationException("The top of a layer must be a finite number.");
             if (Layers.Select(l => l.Top).Distinct().Count() < Layers.Length)
                 throw new InvalidOperationException("Two layers have the same top.");
@@ -414,6 +415,8 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("Poisson's ratio must be between -1 and 0.5 (below 0.5 unless plane stress).");
             if (!(l.MeshSize >= 0) || double.IsInfinity(l.MeshSize))
                 throw new InvalidOperationException("The element size cannot be negative.");
+            if (!(l.Density >= 0) || double.IsInfinity(l.Density))
+                throw new InvalidOperationException("The density cannot be negative.");
             if (l.Bond is { } bond && !(bond >= 0 && double.IsFinite(bond)))
                 throw new InvalidOperationException("A bond cannot be negative; leave it empty for a full bond.");
             var t = l.Thermal;
@@ -439,6 +442,7 @@ namespace FEMaster.Core
             foreach (var r in Regions) sb.AppendLine($"Material in outline {r.Contour + 1}: E = {r.YoungModulus}, nu = {r.PoissonRatio}");
             foreach (var l in Layers.Where(l => l.Bond != null)) sb.AppendLine($"Bond at y = {l.Top}: {l.Bond}");
             foreach (var r in Regions.Where(r => r.Bond != null)) sb.AppendLine($"Bond around outline {r.Contour + 1}: {r.Bond}");
+            if (Materials.Any(HasBodyForce)) sb.AppendLine($"Gravity: {Gravity} downwards; rotation: {Rotation}; densities: {string.Join(", ", Materials.Select(m => m.Density))}");
             if (Split != null) sb.AppendLine($"Largest slip: {Split.Origins.Distinct().Max(SlipAt)}");
             if (QuadraticElements) sb.AppendLine("Six-node elements; stresses and strains are those in the middle of the element");
             if (HasTwoWheels) sb.AppendLine($"Two wheels, {WheelSpacing} apart; x = distance from the first, towards the second; z = across");
@@ -577,9 +581,7 @@ namespace FEMaster.Core
             var layers = new List<Layer>();
             var regions = new List<Region>();
             var curves = new List<TimeCurve>();
-            var thermals = new List<(int Material, Thermal Values)>();
-            var bonds = new List<(int Material, double Value)>();
-            var relaxations = new List<(int Material, PronyTerm[] Terms)>();
+            var details = new List<(int Material, Func<Material, Material> Edit)>();
             var lines = new Queue<(int No, string Text)>();
             int lineNo = 0;
 
@@ -593,26 +595,17 @@ namespace FEMaster.Core
                     lines.Enqueue((lineNo, line));
             }
             model.Contours = contours.ToArray();
-            foreach (var (material, values) in thermals)
+            var project = new Material(0, 0);
+            foreach (var (material, edit) in details)
             {
-                if (material == 0) model.Thermal = values;
-                else if (material <= layers.Count) layers[material - 1] = layers[material - 1] with { Thermal = values };
-                else if (material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Thermal = values };
-                else throw new InvalidDataException("Thermal data refers to a material that does not exist.");
+                int region = material - layers.Count - 1;
+                if (material == 0) project = edit(project);
+                else if (region < 0) layers[material - 1] = (Layer)edit(layers[material - 1]);
+                else if (region < regions.Count) regions[region] = (Region)edit(regions[region]);
+                else throw new InvalidDataException("Material data refers to a material that does not exist.");
             }
-            foreach (var (material, terms) in relaxations)
-            {
-                if (material == 0) model.Relaxation = terms;
-                else if (material <= layers.Count) layers[material - 1] = layers[material - 1] with { Relaxation = terms };
-                else if (material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Relaxation = terms };
-                else throw new InvalidDataException("A relaxation refers to a material that does not exist.");
-            }
-            foreach (var (material, value) in bonds)
-            {
-                if (material >= 1 && material <= layers.Count) layers[material - 1] = layers[material - 1] with { Bond = value };
-                else if (material > layers.Count && material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Bond = value };
-                else throw new InvalidDataException("A bond refers to a material that does not exist.");
-            }
+            if (project.Bond != null) throw new InvalidDataException("The project material has nothing above it to be bonded to.");
+            (model.Relaxation, model.Thermal, model.Density) = (project.Relaxation, project.Thermal, project.Density);
             model.Layers = layers.ToArray();
             if (regions.Any(r => r.Contour >= contours.Count) || regions.Select(r => r.Contour).Distinct().Count() < regions.Count)
                 throw new InvalidDataException("A material refers to an outline that does not exist or has one already.");
@@ -687,7 +680,10 @@ namespace FEMaster.Core
                 else if (parts.Length == 2 && parts[0] == "wheels") model.WheelSpacing = Number(parts[1]);
                 else if (parts.Length == 2 && parts[0] == "temperature") model.InitialTemperature = Number(parts[1]);
                 else if (parts.Length == 8 && parts[0] == "thermal")
-                    thermals.Add((Count(parts[1]), new Thermal(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]), Number(parts[7]))));
+                {
+                    var values = new Thermal(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]), Number(parts[7]));
+                    details.Add((Count(parts[1]), m => m with { Thermal = values }));
+                }
                 else if (parts.Length == 3 && parts[0] == "time")
                 {
                     model.AnalysisTime = Number(parts[1]);
@@ -695,8 +691,8 @@ namespace FEMaster.Core
                 }
                 else if (parts.Length >= 4 && parts.Length % 2 == 0 && parts[0] == "relaxation")
                 {
-                    relaxations.Add((Count(parts[1]), Enumerable.Range(1, parts.Length / 2 - 1)
-                        .Select(i => new PronyTerm(Number(parts[2 * i]), Number(parts[2 * i + 1]))).ToArray()));
+                    var terms = Enumerable.Range(1, parts.Length / 2 - 1).Select(i => new PronyTerm(Number(parts[2 * i]), Number(parts[2 * i + 1]))).ToArray();
+                    details.Add((Count(parts[1]), m => m with { Relaxation = terms }));
                 }
                 else if (parts.Length == 5 && parts[0] == "fatigue")
                 {
@@ -709,10 +705,15 @@ namespace FEMaster.Core
                         .Select(i => (Number(parts[2 * i]), Number(parts[2 * i + 1]))).ToArray()));
                 }
                 else if (parts.Length == 1 && parts[0] == "quadratic") model.QuadraticElements = true;
-                else if (parts.Length is 7 or 8 && parts[0] == "condition") conditions.Add(parts);
+                else if (parts.Length is 7 or 8 or 10 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
                     layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
-                else if (parts.Length == 3 && parts[0] == "bond") bonds.Add((Count(parts[1]), Number(parts[2])));
+                else if (parts.Length == 3 && parts[0] is "bond" or "density")
+                {
+                    double value = Number(parts[2]);
+                    details.Add((Count(parts[1]), m => parts[0] == "bond" ? m with { Bond = value } : m with { Density = value }));
+                }
+                else if (parts.Length == 3 && parts[0] == "body") (model.Gravity, model.Rotation) = (Number(parts[1]), Number(parts[2]));
                 else if (parts.Length == 5 && parts[0] == "region")
                     regions.Add(new Region(Count(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
                 else if (parts.Length >= 7 && parts.Length % 2 == 1 && parts[0] == "contour")
@@ -769,10 +770,12 @@ namespace FEMaster.Core
                 if (t != default) Line($"{Directive}thermal {material} {t.Conductivity:R} {t.Capacity:R} {t.Expansion:R} {t.C1:R} {t.C2:R} {t.Reference:R}");
                 material++;
             }
+            if (Gravity != 0 || Rotation != 0) Line($"{Directive}body {Gravity:R} {Rotation:R}");
             material = 0;
-            foreach (var bond in Materials.Select(m => m.Bond))
+            foreach (var m in Materials)
             {
-                if (bond != null) Line($"{Directive}bond {material} {bond:R}");
+                if (m.Bond != null) Line($"{Directive}bond {material} {m.Bond:R}");
+                if (m.Density != 0) Line($"{Directive}density {material} {m.Density:R}");
                 material++;
             }
             material = 0;
@@ -789,7 +792,8 @@ namespace FEMaster.Core
                 writer.WriteLine($"{Directive}curve {FormattableString.Invariant($"{c.Period:R}")} "
                     + string.Join(" ", c.Points.Select(p => FormattableString.Invariant($"{p.Time:R} {p.Factor:R}"))) + " name " + c.Name.ReplaceLineEndings(" "));
             foreach (var c in Conditions)
-                Line($"{Directive}condition {c.Kind} {c.Contour} {c.First} {c.Count} {c.X:R} {c.Y:R}{(c.Curve > 0 ? " " + c.Curve : "")}");
+                writer.WriteLine(FormattableString.Invariant($"{Directive}condition {c.Kind} {c.Contour} {c.First} {c.Count} {c.X:R} {c.Y:R}")
+                    + (c.IsMoved ? FormattableString.Invariant($" {c.Curve} {c.MoveX:R} {c.MoveY:R}") : c.Curve > 0 ? " " + c.Curve : ""));
 
             writer.WriteLine("\n%node number, x, y");
             foreach (var n in Nodes) Line($"{n.NodeNo}, {n.X:R}, {n.Y:R}");

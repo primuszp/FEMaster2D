@@ -10,6 +10,9 @@ namespace FEMaster.Core
 
         public Thermal Thermal { get; init; }
 
+        /// <summary>Mass per volume, for weight and rotation.</summary>
+        public double Density { get; init; }
+
         /// <summary>
         /// Shear stress that moves the material by one unit of length on its neighbour: at the top of a layer, or all around an outline.
         /// 0 = slides freely, null = fully bonded. The two sides never open or overlap.
@@ -34,6 +37,7 @@ namespace FEMaster.Core
             Relaxation = m.Relaxation;
             Thermal = m.Thermal;
             Bond = m.Bond;
+            Density = m.Density;
         }
     }
 

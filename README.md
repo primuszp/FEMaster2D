@@ -20,6 +20,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
 - **Model Definition**
   - Draw polygons, rectangles and circles on a snap grid; a shape inside another one is a hole
   - Put supports, forces and pressure on an edge or corner with one click; they stay on the outline when the mesh changes
+  - Weight, centrifugal force, and supports that move the body by a given distance
   - Infinite edges for ground that goes on beyond the model
   - Generate the mesh from the outlines; it follows when an outline point is moved
   - Any outline can have its own material and element size: bushings, glued joints, reinforcement, bodies side by side
@@ -115,7 +116,7 @@ dotnet test FEMaster/FEMaster.sln
 
 1. **New** (Ctrl+N): choose the problem type and the material.
 2. **Polygon**, **Rectangle** or **Circle**: draw the shape, then its holes.
-3. **Fixed**, **Fix x**, **Fix y**, **Force** or **Pressure**: point at an edge or corner and click. A second click with the same support tool removes it. The list on the right shows all of them; double-click edits a load, Del removes.
+3. **Fixed**, **Fix x**, **Fix y**, **Force** or **Pressure**: point at an edge or corner and click. A second click with the same support tool removes it. The list on the right shows all of them; double-click edits one, Del removes it.
 4. **Mesh** (Ctrl+G): generate the triangles. The element size is in the panel on the right.
 5. **Run** (F5), then pick a result in the toolbar.
 
@@ -123,6 +124,17 @@ For single nodes: select them first (click, drag a box, or double-click an edge)
 
 **Axisymmetric problems:** x is the radius (r) and y the axis of revolution (z). Draw half of the section at x >= 0.
 Forces are totals for the full ring. Points on the axis cannot move radially; this needs no support.
+
+**Weight and rotation:** give the materials a *Density*, and the project a *Gravity* (downwards) or a *Rotation* in rad/s: around the axis in
+axisymmetric problems, otherwise around the point (0, 0). In mm, N and MPa the density is in t/mm3 (steel 7.85e-9) and gravity is 9810 mm/s2;
+in m, kN and kPa they are in t/m3 (7.85) and 9.81. Both act from the start and stay. They cannot be combined with a second wheel, and the
+ground beyond an infinite edge has no weight, so the material at such an edge must have the density 0; use rollers there instead.
+
+**Moved supports:** click an edge or corner with the **Move** tool and enter the displacement; an empty direction stays free, 0 is fixed. This gives settlements,
+rigid stamps, or a sleeve on a shaft that is too big. The displacement stays from the start on, or follows a time curve. All points of the edge move
+by the same distance. Where two supports meet, the later one in the list counts, and one on a corner before one on an edge.
+
+![Wall under its weight and a side pressure, with a settled footing](assets/weight-settlement.png)
 
 **Infinite ground:** click the outer edges with the **Infinite** tool instead of supporting them. Displacements then fall as 1 / distance from the load
 beyond these edges, which suits a load on a half-space. The edges must be opposite the load. What the infinite part carries is not listed among the reactions.
@@ -182,7 +194,7 @@ The right mouse button pans, the wheel zooms, Esc returns to selection and Del d
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
 outlines with their own material in `%!region` (outline number from 0, E, nu, element size),
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
-thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` (also),
+thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` and densities in `%!density` (also), gravity and rotation in `%!body`,
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 

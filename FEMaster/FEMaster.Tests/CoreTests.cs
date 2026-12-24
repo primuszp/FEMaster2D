@@ -548,6 +548,170 @@ namespace FEMaster.Tests
             Assert.InRange(strain / 183.9e-6, 0.97, 1.03);
         }
 
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStress, true)]
+        [InlineData(ProblemTypes.PlaneStrain, true)]
+        [InlineData(ProblemTypes.Axisymmetric, false)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void WeightOfLayersAddsUpWithDepth(ProblemTypes type, bool quadratic)
+        {
+            // two materials on rollers; without Poisson's ratio every column carries itself
+            const double g = 10, h = 20, b = 8, e = 500, d1 = 0.3, d2 = 0.7;
+            var m = new Model
+            {
+                ProblemType = type, QuadraticElements = quadratic, Thickness = 2, MeshSize = 1, YoungModulus = e, PoissonRatio = 0, Density = d1, Gravity = g,
+                Contours = new[] { Rect(0, 0, b, h) }, Layers = new[] { new Layer(h / 2, e, 0) { Density = d2 } }, LoadDuration = 1, AnalysisTime = 2,
+                Conditions = new[] { On(0, ConditionKind.Support, 0, 1), On(3, ConditionKind.Support, 1, 0) }
+            };
+            With(m).Analyse();
+            double area = type == ProblemTypes.Axisymmetric ? Math.PI * b * b : 2 * b;
+            Assert.Equal(1, m.Reactions.Where((_, i) => i % 2 == 1).Sum() / ((d1 + d2) * g * area * h / 2), 1e-9);
+            double top = -g / e * (d1 * h * h / 8 + (d1 * h / 2) * (h / 2) + d2 * h * h / 8);
+            foreach (int n in NodesWhere(m, n => n.Y == h)) Assert.Equal(1, m.GetDeformationY(n) / top, quadratic ? 1e-3 : 0.01);
+            if (quadratic)
+            {
+                var stress = m.GetCornerValues(ResultType.SigmaY, out _, out _);
+                for (int i = 0; i < stress.Length; i++)
+                {
+                    double y = Corner(m, i).Y, expected = -g * (y >= h / 2 ? d1 * (h - y) : d1 * h / 2 + d2 * (h / 2 - y));
+                    if (Math.Abs(y - h / 2) > 1e-9) Assert.Equal(expected, stress[i], 1.0); // out of 100
+                }
+            }
+
+            // weight has no curve, but it does not end with the loads
+            m.Curves = new[] { new TimeCurve("late", 0, new[] { (0.0, 0.0), (2.0, 1.0) }) };
+            m.Conditions = m.Conditions.Append(On(2, ConditionKind.Pressure, 0.001) with { Curve = 1 }).ToArray();
+            m.Analyse();
+            Assert.Equal(1, m.TimeSteps[^1].Reactions.Where((_, i) => i % 2 == 1).Sum() / ((d1 + d2) * g * area * h / 2 + 0.001 * area), 1e-9);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RotatingDiscAgreesWithTheory(bool quadratic)
+        {
+            // thin disc with a hole: hoop stress at the hole
+            const double a = 20, b = 100, density = 7.85e-9, w = 1000, nu = 0.3;
+            double hole = density * w * w / 4 * ((3 + nu) * b * b + (1 - nu) * a * a);
+            var ring = Ring(quadratic ? 2 : 1, a, b, 2, On(0, ConditionKind.Support, 0, 1));
+            ring.QuadraticElements = quadratic;
+            var quarter = new Model
+            {
+                MeshSize = quadratic ? 4 : 2, QuadraticElements = quadratic, Thickness = 3,
+                Contours = new[] { Arc(b, 0, 64).Concat(Arc(a, 64, 0)).ToArray() }
+            };
+            quarter.Conditions = new[] { new Condition(ConditionKind.Support, 0, 64, 1, 1, 0), new Condition(ConditionKind.Support, 0, 129, 1, 0, 1) };
+            foreach (var m in new[] { ring, With(quarter) })
+            {
+                (m.Density, m.Rotation, m.PoissonRatio) = (density, w, nu);
+                m.Analyse();
+                var stress = m.GetCornerValues(m == ring ? ResultType.SigmaZ : ResultType.SigmaX, out _, out _);
+                double at = Enumerable.Range(0, stress.Length).Where(i => m == ring ? Corner(m, i).X == a : Math.Abs(Corner(m, i).X) < 1e-9 && Math.Abs(Corner(m, i).Y - a) < 1e-9).Average(i => stress[i]);
+                Assert.Equal(1, at / hole, quadratic ? 0.01 : 0.06);
+            }
+
+            static IEnumerable<(double, double)> Arc(double r, int from, int to) => Enumerable.Range(0, 65).Select(i => from + i * Math.Sign(to - from))
+                .Select(i => i == 0 ? (r, 0.0) : i == 64 ? (0.0, r) : (r * Math.Cos(i * Math.PI / 128), r * Math.Sin(i * Math.PI / 128)));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MovedSupportsAgreeWithTheory(bool quadratic)
+        {
+            // a stretched strip, held on the left and moved on the right
+            var strip = new Model { YoungModulus = 1000, PoissonRatio = 0.3, Thickness = 2, MeshSize = 2, QuadraticElements = quadratic, Contours = new[] { Rect(0, 0, 40, 10) } };
+            strip.Conditions = new[] { On(3, ConditionKind.Support, 1), On(0, ConditionKind.Support, 0, 1), On(1, ConditionKind.Support, 1) with { MoveX = 0.2 } };
+            With(strip).Analyse();
+            for (int i = 0; i < strip.ElementsNo; i++) Assert.Equal(5, strip.GetElementValue(ResultType.SigmaX, i), 8);
+            Assert.Equal(100, NodesWhere(strip, n => n.X == 40).Sum(n => strip.Reactions[n * 2]), 7);
+            Assert.Equal(-0.015, strip.GetDeformationY(NodesWhere(strip, n => n.X == 0 && n.Y == 10).Single()), 9);
+
+            // a sleeve on a shaft that is too big: its hole is moved outwards (Lame)
+            const double a = 20, b = 40, u = 0.01;
+            var sleeve = Ring(1, a, b, 4, On(0, ConditionKind.Support, 0, 1), On(3, ConditionKind.Support, 1) with { MoveX = u });
+            (sleeve.QuadraticElements, sleeve.YoungModulus, sleeve.PoissonRatio) = (quadratic, 210000, 0.3);
+            sleeve.Analyse();
+            double pressure = u * 210000 / a / ((b * b + a * a) / (b * b - a * a) + 0.3);
+            Assert.Equal(1, NodesWhere(sleeve, n => n.X == a).Sum(n => sleeve.Reactions[n * 2]) / (pressure * 2 * Math.PI * a * 4), 0.005);
+        }
+
+        [Fact]
+        public void AStampPushesIntoAHalfSpace()
+        {
+            const double a = 10, e = 100, nu = 0.3, u = 0.5;
+            var m = new Model
+            {
+                ProblemType = ProblemTypes.Axisymmetric, QuadraticElements = true, YoungModulus = e, PoissonRatio = nu, MeshSize = 8,
+                Contours = new[] { new[] { (0.0, 0.0), (0, -150), (150, -150), (150, 0), (a, 0) } }
+            };
+            m.Conditions = new[] { On(1, ConditionKind.Infinite, 1), On(2, ConditionKind.Infinite, 1), On(4, ConditionKind.Support, 0, 1) with { MoveY = -u } };
+            // smaller elements around the stamp, by a shape of the same material
+            m.Contours = m.Contours.Append(Rect(0, -2 * a, 2 * a, 0)).ToArray();
+            With(m, new Region(1, m.Materials[0] with { MeshSize = a / 10 })).Analyse();
+            Assert.Equal(1, -m.Reactions.Where((_, i) => i % 2 == 1).Sum() / (2 * a * e * u / (1 - nu * nu)), 0.03);
+        }
+
+        [Fact]
+        public void HeldStripRelaxesAndFollowsItsCurve()
+        {
+            var m = new Model { YoungModulus = 1000, PoissonRatio = 0, MeshSize = 5, Contours = new[] { Rect(0, 0, 20, 10) }, Relaxation = new[] { new PronyTerm(0.6, 2) }, AnalysisTime = 8, LoadDuration = 1 };
+            m.Conditions = new[] { On(3, ConditionKind.Support, 1), On(0, ConditionKind.Support, 0, 1), On(1, ConditionKind.Support, 1) with { MoveX = 0.2 } };
+            With(m).Analyse();
+            foreach (var step in m.TimeSteps) // held from the start on, also after the load duration
+                Assert.Equal(10 * (0.4 + 0.6 * Math.Exp(-step.Time / 2)), step.CornerStresses[0], 6);
+
+            // moved evenly for 4, then held
+            m.Curves = new[] { new TimeCurve("ramp", 0, new[] { (0.0, 0.0), (4.0, 1.0) }) };
+            m.Conditions = m.Conditions.Select(c => c.IsMoved ? c with { Curve = 1 } : c).ToArray();
+            m.Analyse();
+            foreach (var step in m.TimeSteps)
+            {
+                double t = step.Time, end = Math.Min(t, 4);
+                Assert.Equal(10 / 4.0 * (0.4 * end + 0.6 * 2 * (Math.Exp(-(t - end) / 2) - Math.Exp(-t / 2))), step.CornerStresses[0], 6);
+            }
+        }
+
+        [Fact]
+        public void WeightAndMovedSupportsAreCheckedAndSaved()
+        {
+            var m = new Model { MeshSize = 5, Contours = new[] { Rect(0, 0, 20, 10), Rect(5, 4, 8, 6) }, Density = 1.5, Gravity = 9.81, Rotation = 0.25 };
+            m.Layers = new[] { new Layer(3, 100, 0.2) { Density = 2 } };
+            m.Regions = new[] { new Region(1, 50, 0.1) { Density = 3 } };
+            m.Curves = new[] { new TimeCurve("a", 0, new[] { (0.0, 0.0), (1.0, 1.0) }) };
+            m.Conditions = new[] { On(0, ConditionKind.Support, 1, 1) with { MoveX = 0.1, MoveY = -0.2, Curve = 1 }, On(2, ConditionKind.Support, 0, 1) with { MoveY = 3 }, On(1, ConditionKind.Support, 1) };
+            var text = new StringWriter();
+            m.Write(text);
+            var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal(m.Conditions, back.Conditions);
+            Assert.Equal(new[] { 1.5, 2, 3 }, back.Materials.Select(x => x.Density));
+            Assert.Equal((9.81, 0.25), (back.Gravity, back.Rotation));
+
+            // the later support counts at a common corner, and a point before an edge
+            m = new Model { MeshSize = 5, Contours = new[] { Rect(0, 0, 20, 10) } };
+            m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 0, 1, 1) { MoveY = 0.3 }, On(0, ConditionKind.Support, 1, 1) with { MoveY = 0.1 }, On(1, ConditionKind.Support, 1, 1) };
+            With(m).Analyse();
+            double At(double x) => m.GetDeformationY(NodesWhere(m, n => n.X == x && n.Y == 0).Single());
+            Assert.Equal((0.3, 0.1, 0.0), (At(0), At(10), At(20)));
+
+            m.Density = -1;
+            Assert.Throws<InvalidOperationException>(() => m.ValidateMaterial());
+
+            var axis = Ring(2, 0, 10, 4, On(0, ConditionKind.Support, 1, 1) with { MoveX = 0.1 });
+            Assert.Throws<InvalidOperationException>(() => axis.Analyse());
+
+            // what cannot be right is refused: weight beside weightless ground, and under two wheels
+            var ground = Sample("pavement");
+            ground.Gravity = 9810;
+            ground.Density = 2e-9;
+            Assert.Throws<InvalidOperationException>(() => ground.Analyse());
+            ground.Conditions = ground.Conditions.Select(c => c.Kind == ConditionKind.Infinite ? new Condition(ConditionKind.Support, c.Contour, c.First, c.Count, 1, 1) : c).ToArray();
+            ground.Analyse();
+            ground.WheelSpacing = 360;
+            Assert.Throws<InvalidOperationException>(() => ground.Analyse());
+        }
+
         // Expected values: layered elastic theory with slip = shear stress / bond between the asphalt and the base.
         [Theory]
         [InlineData(100, 0.59017, 184.37, 180.23)]

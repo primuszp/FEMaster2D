@@ -9,7 +9,7 @@ namespace FEMaster.Core
     internal readonly ref struct QuadraticTriangle
     {
         // Points (1 - 2a, a, a) and their permutations; exact for polynomials of degree 4.
-        private static readonly (double A, double Weight)[] Gauss =
+        public static readonly (double A, double Weight)[] Gauss =
             { (0.445948490915965, 0.223381589678011), (0.091576213509771, 0.109951743655322) };
 
         private readonly double b1, b2, b3, c1, c2, c3, x1, x2, x3, area, thickness;
