@@ -11,6 +11,7 @@ namespace FEMaster.Form
     internal sealed class ValueDialog : System.Windows.Forms.Form
     {
         private readonly TextBox[] boxes;
+        private readonly bool optional;
         private ComboBox curveBox;
 
         /// <summary>Returns the entered numbers, or null if the user cancelled.</summary>
@@ -20,13 +21,13 @@ namespace FEMaster.Form
                 return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.boxes.Select(b => Parse(b.Text).Value).ToArray() : null;
         }
 
-        /// <summary>Asks for the numbers of a load and the time curve it follows (0 = none). The last choice opens the curves, which returns the new names.</summary>
-        public static (double[] Values, int Curve)? AskWithCurve(IWin32Window owner, string title, string[] curves, int curve, Func<string[]> editCurves, params (string Label, double Value)[] fields)
+        /// <summary>Asks for the numbers of a load and the time curve it follows (0 = none). The last choice opens the curves, which returns the new names. Optional fields may be empty, which is NaN.</summary>
+        public static (double[] Values, int Curve)? AskWithCurve(IWin32Window owner, string title, string[] curves, int curve, Func<string[]> editCurves, bool optional, params (string Label, double Value)[] fields)
         {
-            using (var dialog = new ValueDialog(title, fields))
+            using (var dialog = new ValueDialog(title, fields, optional))
             {
                 dialog.AddCurves(curves, curve, editCurves);
-                return dialog.ShowDialog(owner) == DialogResult.OK ? (dialog.boxes.Select(b => Parse(b.Text).Value).ToArray(), dialog.curveBox.SelectedIndex) : null;
+                return dialog.ShowDialog(owner) == DialogResult.OK ? (dialog.boxes.Select(b => Parse(b.Text) ?? double.NaN).ToArray(), dialog.curveBox.SelectedIndex) : null;
             }
         }
 
@@ -62,8 +63,9 @@ namespace FEMaster.Form
             }
         }
 
-        private ValueDialog(string title, (string Label, double Value)[] fields)
+        private ValueDialog(string title, (string Label, double Value)[] fields, bool optional = false)
         {
+            this.optional = optional;
             Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = MaximizeBox = ShowInTaskbar = false;
@@ -77,7 +79,7 @@ namespace FEMaster.Form
 
             var table = NewTable();
             boxes = fields.Select(f => AddField(table, f.Label, f.Value)).ToArray();
-            table.Controls.Add(OkCancel(this, () => boxes.All(b => Check(b))));
+            table.Controls.Add(OkCancel(this, () => boxes.All(b => (this.optional && string.IsNullOrWhiteSpace(b.Text)) || Check(b))));
             table.SetColumnSpan(table.Controls[table.Controls.Count - 1], 2);
             Controls.Add(table);
 
@@ -98,7 +100,7 @@ namespace FEMaster.Form
         {
             var box = new TextBox
             {
-                Text = value.ToString("R", CultureInfo.CurrentCulture), Width = 150, BackColor = Theme.Field, ForeColor = Theme.Text,
+                Text = double.IsNaN(value) ? "" : value.ToString("R", CultureInfo.CurrentCulture), Width = 150, BackColor = Theme.Field, ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle, AccessibleName = label
             };
             table.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) });

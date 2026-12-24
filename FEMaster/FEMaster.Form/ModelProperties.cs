@@ -17,6 +17,11 @@ namespace FEMaster.Form
         [Category("Material"), DisplayName("Poisson's ratio")]
         public double PoissonRatio { get => Material.PoissonRatio; set => Material = Material with { PoissonRatio = value }; }
 
+        internal const string DensityHelp = "Mass per volume, for weight and rotation. In mm, N and MPa it is in t/mm3: steel 7.85E-9, soil about 2E-9.";
+
+        [Category("Material"), Description(DensityHelp)]
+        public double Density { get => Material.Density; set => Material = Material with { Density = value }; }
+
         private const string RelaxationHelp = "Viscoelastic material: each term is a share of the instantaneous Young's modulus that fades away with time as exp(-t / relaxation time). Empty = elastic.";
 
         [Category("Material"), Description(RelaxationHelp)]
@@ -97,8 +102,14 @@ namespace FEMaster.Form
         protected override Material Material
         {
             get => Model.Materials[0];
-            set => Edit(m => (m.YoungModulus, m.PoissonRatio, m.Relaxation, m.Thermal) = (value.YoungModulus, value.PoissonRatio, value.Relaxation, value.Thermal));
+            set => Edit(m => (m.YoungModulus, m.PoissonRatio, m.Relaxation, m.Thermal, m.Density) = (value.YoungModulus, value.PoissonRatio, value.Relaxation, value.Thermal, value.Density));
         }
+
+        [Category("Weight and rotation"), Description("Acceleration of gravity, downwards; acts on every material with a density. 9810 in mm/s2, 0 = no weight.")]
+        public double Gravity { get => Model.Gravity; set => Edit(m => m.Gravity = value); }
+
+        [Category("Weight and rotation"), DisplayName("Rotation"), Description("Constant angular velocity in rad/s (= rpm * 0.10472), for centrifugal force on every material with a density. Axisymmetric: around the axis; otherwise around the point (0, 0).")]
+        public double Rotation { get => Model.Rotation; set => Edit(m => m.Rotation = value); }
 
         [Category("Temperature"), DisplayName("At the start"), Description("Temperature of the whole body at the start, when it has no thermal stress. Without a temperature on an edge it stays like this.")]
         public double InitialTemperature { get => Model.InitialTemperature; set => Edit(m => m.InitialTemperature = value); }
@@ -106,13 +117,13 @@ namespace FEMaster.Form
         [Category("Time"), DisplayName("Analysis time"), Description("How long time curves, relaxation and heat are followed, in the unit of the relaxation times; 0 = only the first instant.")]
         public double AnalysisTime { get => Model.AnalysisTime; set => Edit(m => m.AnalysisTime = value); }
 
-        [Category("Time"), DisplayName("Load duration"), Description("Loads that follow no time curve act from time 0 for this long and are then taken off; 0 = they stay on.")]
+        [Category("Time"), DisplayName("Load duration"), Description("Forces and pressures that follow no time curve act from time 0 for this long and are then taken off; 0 = they stay on. Weight, rotation and moved supports always stay.")]
         public double LoadDuration { get => Model.LoadDuration; set => Edit(m => m.LoadDuration = value); }
 
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
         public LayerRow[] Layers
         {
-            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, Relaxation = RelaxationRow.From(l.Relaxation),
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, Density = l.Density, Relaxation = RelaxationRow.From(l.Relaxation),
                 Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
                 C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
             set => editor.Apply(m =>
@@ -120,6 +131,7 @@ namespace FEMaster.Form
                 m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize) 
                 {
                     Bond = r.Bond,
+                    Density = r.Density,
                     Relaxation = RelaxationRow.ToTerms(r.Relaxation),
                     Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
                 }).ToArray();
@@ -209,6 +221,9 @@ namespace FEMaster.Form
 
         [DisplayName("Element size"), Description("Largest element size in the layer; 0 = as in the project.")]
         public double MeshSize { get; set; }
+
+        [Description(MaterialProperties.DensityHelp)]
+        public double Density { get; set; }
 
         [DisplayName("Bond at the top"), Description("Shear stress that makes the layer slip by one unit of length under the one above, in MPa/mm for example. 0 = slides freely, empty = fully bonded.")]
         public double? Bond { get; set; }

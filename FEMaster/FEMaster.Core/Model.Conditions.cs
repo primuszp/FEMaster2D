@@ -143,12 +143,13 @@ namespace FEMaster.Core
             return (Math.PI * length * (2 * ra + rb) / 3, Math.PI * length * (ra + 2 * rb) / 3);
         }
 
-        private void ApplyConditions(SolverMesh mesh, bool[] isFixed, Func<int, double[]> loadsOf)
+        private void ApplyConditions(SolverMesh mesh, bool[] isFixed, bool[] isOnAxis, SortedDictionary<int, Acting> acting)
         {
             if (Conditions.Length == 0) return;
 
             var boundary = BoundaryEdges();
-            foreach (var c in Conditions)
+            // Where supports meet, the later one counts, and one on a point before one on an edge.
+            foreach (var c in Conditions.OrderBy(c => c.IsPoint))
             {
                 var outline = Contours[c.Contour];
                 if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature) continue;
@@ -158,12 +159,20 @@ namespace FEMaster.Core
                         : EdgesOn(outline, c.First, c.Count, boundary).SelectMany(e => mesh.Side(e.A, e.B));
                     foreach (int n in nodes)
                     {
-                        if (c.X != 0) isFixed[n * 2] = true;
-                        if (c.Y != 0) isFixed[n * 2 + 1] = true;
+                        if (c.X != 0) Fix(n * 2, c.MoveX);
+                        if (c.Y != 0) Fix(n * 2 + 1, c.MoveY);
+                    }
+
+                    void Fix(int dof, double move)
+                    {
+                        if (move != 0 && isOnAxis[dof]) throw new InvalidOperationException("A support cannot move points on the axis of revolution radially.");
+                        isFixed[dof] = true;
+                        foreach (var other in acting.Values) other.Moves[dof] = 0;
+                        if (move != 0) ActingOn(acting, c.Curve > 0 ? c.Curve : Lasting, isFixed.Length).Moves[dof] = move;
                     }
                     continue;
                 }
-                var loads = loadsOf(c.Curve);
+                var loads = ActingOn(acting, c.Curve, isFixed.Length).Loads;
                 foreach (var f in ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y, boundary, mesh))
                 {
                     loads[f.Key * 2] += f.Value.Fx;
@@ -173,14 +182,15 @@ namespace FEMaster.Core
         }
 
         // Stiffness of the ground beyond the infinite edges, by the nodes of each side.
-        private List<Part> InfiniteElements(SolverMesh mesh, Elasticity[] materials, double[] loads)
+        private List<Part> InfiniteElements(SolverMesh mesh, Elasticity[] materials, SortedDictionary<int, Acting> acting)
         {
             var found = new List<Part>();
             var infinite = Conditions.Where(c => c.Kind == ConditionKind.Infinite).ToList();
             if (infinite.Count == 0) return found;
 
             bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
-            var pole = LoadCenter(mesh.Nodes, loads, axisymmetric);
+            var pole = LoadCenter(mesh.Nodes, acting, axisymmetric);
+            var properties = Materials;
             var boundary = BoundaryEdges();
             foreach (var c in infinite)
             {
@@ -195,6 +205,8 @@ namespace FEMaster.Core
                     int[] side = mesh.Side(a, b);
                     var ke = new double[side.Length * side.Length * 4];
                     int material = MaterialIn(p, q, inside);
+                    if (HasBodyForce(properties[material]))
+                        throw new InvalidOperationException("The ground beyond an infinite edge has no weight. Set the density of the material at that edge to 0, or use rollers instead.");
                     InfiniteElement.Stiffness(p, q, pole, materials[material], Thickness, axisymmetric, ke);
                     found.Add(new Part(side, material, ke, null) { IsSide = true });
                 }
@@ -202,24 +214,35 @@ namespace FEMaster.Core
             return found;
         }
 
-        private Node LoadCenter(Node[] nodes, double[] loads, bool axisymmetric)
+        // The middle of the loads; without any, that of the moved supports, or of the weight.
+        private static Node LoadCenter(Node[] nodes, SortedDictionary<int, Acting> acting, bool axisymmetric)
         {
-            double x = 0, y = 0, total = 0;
-            for (int i = 0; i < nodes.Length; i++)
+            foreach (var from in new[]
             {
-                double size = Math.Sqrt(loads[i * 2] * loads[i * 2] + loads[i * 2 + 1] * loads[i * 2 + 1]);
-                x += size * nodes[i].X;
-                y += size * nodes[i].Y;
-                total += size;
+                acting.Where(a => a.Key != Lasting).Select(a => a.Value.Loads), acting.Values.Select(a => a.Moves), acting.Values.Select(a => a.Loads)
+            })
+            {
+                double x = 0, y = 0, total = 0;
+                var vectors = from.ToList();
+                for (int i = 0; i < nodes.Length; i++)
+                {
+                    double fx = vectors.Sum(v => v[i * 2]), fy = vectors.Sum(v => v[i * 2 + 1]), size = Math.Sqrt(fx * fx + fy * fy);
+                    x += size * nodes[i].X;
+                    y += size * nodes[i].Y;
+                    total += size;
+                }
+                if (total > 0) return new Node(0, axisymmetric ? 0 : x / total, y / total);
             }
-            if (total == 0) throw new InvalidOperationException("A model with an infinite edge needs a load.");
-            return new Node(0, axisymmetric ? 0 : x / total, y / total);
+            throw new InvalidOperationException("A model with an infinite edge needs a load.");
         }
 
         private static Condition ReadCondition(string[] parts, List<(double, double)[]> contours, int curves)
         {
             var c = new Condition(Enum.Parse<ConditionKind>(parts[1], true),
-                Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6])) { Curve = parts.Length > 7 ? Count(parts[7]) : 0 };
+                Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6])) 
+            {
+                Curve = parts.Length > 7 ? Count(parts[7]) : 0, MoveX = parts.Length > 8 ? Number(parts[8]) : 0, MoveY = parts.Length > 9 ? Number(parts[9]) : 0
+            };
             if (c.Curve > curves) throw new InvalidDataException("A load refers to a time curve that does not exist.");
             if (c.Contour >= contours.Count || c.First >= contours[c.Contour].Length || c.Count > contours[c.Contour].Length
                 || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind is ConditionKind.Pressure or ConditionKind.Infinite or ConditionKind.Temperature))

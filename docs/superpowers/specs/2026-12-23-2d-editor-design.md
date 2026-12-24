@@ -64,6 +64,13 @@ and remove the slow assembly, solver and drawing code.
 - `Model.Bond.cs` joins each pair of nodes with a spring along the border and a stiff one across it. On smooth outlines the direction turns evenly, so a round pin can turn.
 - Checked against layered elastic theory with slip (four bonds), the composite beam with an elastic joint, and a pin under a torque.
 
-**Non-goals:** friction, opening of a border, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
+**Ninth step: weight, rotation and moved supports**
+- `Material.Density` with `Model.Gravity` and `Model.Rotation`; `Model.Weight.cs` turns them into nodal forces with an exact integration.
+- A moved support is a `Condition` of the kind `Support` with `MoveX`, `MoveY` and an optional curve. The solver takes its known displacements to the side of the loads.
+- What has no curve but is no load (weight, rotation, moved supports) lasts, whatever the load duration is.
+- Refused: weight at an infinite edge, and any of these with a second wheel.
+- Checked against weight of layers, a rotating disc, a shrink fit (Lame), a rigid stamp on a half-space, and relaxation at constant and growing strain.
+
+**Non-goals:** rotation of a rigid support, friction, opening of a border, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.

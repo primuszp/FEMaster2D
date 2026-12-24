@@ -62,6 +62,11 @@ namespace FEMaster.Form
                         g.FillRectangle(fill, 4, 4, 24, 11);
                         Glyphs.Support(g, new PointF(16, 14), down, true, Theme.Support);
                         break;
+                    case EditMode.Move:
+                        g.FillRectangle(fill, 4, 17, 24, 11);
+                        Glyphs.Ground(g, new PointF(4, 16), new PointF(28, 16), new PointF(0, -1), Theme.Support, 1.1f);
+                        Glyphs.Arrow(g, new PointF(16, 11), down, 17, Theme.Highlight, 1.4f);
+                        break;
                     case EditMode.Force:
                         g.FillRectangle(fill, 4, 20, 24, 8);
                         Glyphs.Arrow(g, new PointF(16, 3), down, 17, Theme.Load, 1.4f);

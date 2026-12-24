@@ -41,6 +41,8 @@ namespace FEMaster.Form
                 ConditionKind.Temperature => $"Temperature {c.X:G5}",
                 ConditionKind.Force => "Force " + string.Join(", ",
                     new[] { (Name: x, Value: c.X), (Name: y, Value: c.Y) }.Where(f => f.Value != 0).Select(f => $"{f.Name}: {f.Value:G5}")),
+                _ when c.IsMoved => "Moved " + string.Join(", ",
+                    new[] { (Name: x, Held: c.X, Value: c.MoveX), (Name: y, Held: c.Y, Value: c.MoveY) }.Where(d => d.Held != 0).Select(d => $"{d.Name}: {d.Value:G5}")),
                 _ => c.X != 0 && c.Y != 0 ? "Fixed" : "Fixed in " + (c.X != 0 ? x : y)
             };
             if (c.Curve > 0) value += $" × {m.Curves[c.Curve - 1].Name}";

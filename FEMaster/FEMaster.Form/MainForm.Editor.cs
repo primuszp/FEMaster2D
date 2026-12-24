@@ -74,7 +74,7 @@ namespace FEMaster.Form
             side.Controls.Add(new Label
             {
                 Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(42), Padding = new Padding(6, 6, 0, 0), ForeColor = Theme.Dim,
-                Text = "SUPPORTS AND LOADS ON OUTLINES\nDouble-click edits a load, Del removes"
+                Text = "SUPPORTS AND LOADS ON OUTLINES\nDouble-click edits, Del removes"
             });
             side.Controls.Add(conditionList);
             Controls.Add(side);
@@ -208,6 +208,7 @@ namespace FEMaster.Form
                 ModeButton(EditMode.Fixed, "Fixed", "Fix in both directions." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
+                ModeButton(EditMode.Move, "Move", "Support that moves the body by a given distance." + onEdge + " Leave a direction empty to keep it free."),
                 ModeButton(EditMode.Temperature, "Temp.", "Temperature of an edge. Heat does not pass through edges without one. Point at the edge and click. Remove it with Del in the list."),
                 ModeButton(EditMode.Infinite, "Infinite", "The ground continues to infinity beyond the edge, instead of a support. Point at an edge opposite the load and click. A second click removes it."),
                 ModeButton(EditMode.Force, "Force", "Total force, spread evenly over an edge, or on a corner." + onEdge),
@@ -278,7 +279,7 @@ namespace FEMaster.Form
         private void PickTool(EditMode mode)
         {
             var nodes = editTool.Selection;
-            if (nodes.Count == 0 || mode < EditMode.Fixed || mode is EditMode.Pressure or EditMode.Infinite or EditMode.Temperature)
+            if (nodes.Count == 0 || mode < EditMode.Fixed || mode is EditMode.Move or EditMode.Pressure or EditMode.Infinite or EditMode.Temperature)
             {
                 SetMode(mode);
                 return;
@@ -306,14 +307,21 @@ namespace FEMaster.Form
             var (x, y) = Names.Axes(model);
             if (c.Kind == ConditionKind.Temperature)
                 return Ask("Temperature", ("Temperature of the edge", c.X)) is { } t ? c with { X = t.Values[0], Y = 1, Curve = t.Curve } : null;
+            if (c.Kind == ConditionKind.Support)
+            {
+                if (Ask("Displacement (empty = free)", ("u" + x, c.X != 0 ? c.MoveX : double.NaN), ("u" + y, c.Y != 0 ? c.MoveY : double.NaN)) is not { } move) return null;
+                double[] u = move.Values;
+                c = c with { X = double.IsNaN(u[0]) ? 0 : 1, Y = double.IsNaN(u[1]) ? 0 : 1, MoveX = double.IsNaN(u[0]) ? 0 : u[0], MoveY = double.IsNaN(u[1]) ? 0 : u[1] };
+                return c with { Curve = c.IsMoved ? move.Curve : 0 };
+            }
             var load = c.Kind == ConditionKind.Pressure ? Ask("Pressure", ("Pressure (+ pushes)", c.X))
                 : Ask(ring ? "Total force on the full ring" : "Total force", ("F" + x, c.X), ("F" + y, c.Y));
             return load is { } l ? c with { X = l.Values[0], Y = l.Values.Length > 1 ? l.Values[1] : 0, Curve = l.Curve } : null;
 
             (double[] Values, int Curve)? Ask(string title, params (string, double)[] fields)
             {
-                if (onNodes) return ValueDialog.Ask(this, title, fields) is { } values ? (values, 0) : null;
-                return ValueDialog.AskWithCurve(this, title, model.Curves.Select(k => k.Name).ToArray(), c.Curve, () => EditCurves(true), fields);
+                if (onNodes && c.Kind != ConditionKind.Support) return ValueDialog.Ask(this, title, fields) is { } values ? (values, 0) : null;
+                return ValueDialog.AskWithCurve(this, title, model.Curves.Select(k => k.Name).ToArray(), c.Curve, () => EditCurves(true), c.Kind == ConditionKind.Support, fields);
             }
         }
 
