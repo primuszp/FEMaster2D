@@ -87,6 +87,12 @@ The project is organized into two main components:
 | **FEMaster.Core** | Core FEM solver, element mathematics, model structure, and matrix operations |
 | **FEMaster.Form** | WinForms user interface, visualization layer, and graphics rendering |
 
+## Download
+
+Take the newest `FEMaster2D-...-win-x64.zip` from the [releases](https://github.com/primuszp/FEMaster2D/releases), unpack it and start `FEMaster.Form.exe`.
+It needs 64-bit Windows 10 or 11 and nothing else; models to try are in the `Samples` folder. The program is not signed, so Windows may ask before
+the first start.
+
 ## Building & Running
 
 ### Prerequisites
@@ -111,6 +117,15 @@ start FEMaster/FEMaster.sln
 
 ```bash
 dotnet test FEMaster/FEMaster.sln
+```
+
+### Making a release
+
+Push a tag with the version, such as `v1.0.0`. GitHub then runs the tests, builds the package and publishes it as a release.
+
+```bash
+# The same package on this computer
+dotnet publish FEMaster/FEMaster.Form -p:PublishProfile=release -p:Version=1.0.0 -o FEMaster2D
 ```
 
 ## Quick Start
