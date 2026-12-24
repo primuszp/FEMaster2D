@@ -229,6 +229,9 @@ namespace FEMaster.Core
         {
             public readonly YieldPoint[] Points;
             public readonly YieldLaw Law;
+            public double Viscosity, Duration; // of this step
+            private readonly double[] done = new double[1]; // share of the step up to the last solved load
+            private double tried;
             public YieldingPart(int[] nodes, int material, YieldPoint[] points, YieldLaw law) : base(nodes, material)
             {
                 (Points, Law) = (points, law);
@@ -254,7 +257,10 @@ namespace FEMaster.Core
             protected override void Find(double[] u, double share)
             {
                 int n = Nodes.Length * 2;
-                var law = Law with { Left = Scale };
+                double time = (share - done[0]) * Duration;
+                tried = share;
+                // the limit is in terms of sqrt(J2) = von Mises stress / sqrt(3), the flow is sqrt(3) x the plastic strain
+                var law = Law with { Left = Scale, Resistance = Viscosity == 0 ? 0 : Viscosity / (3 * time * Scale) };
                 Span<double> strain = stackalloc double[4], past = stackalloc double[4], tangent = stackalloc double[16], symmetric = stackalloc double[16];
                 foreach (var point in Points)
                 {
@@ -283,9 +289,12 @@ namespace FEMaster.Core
             public override void Keep()
             {
                 foreach (var point in Points) point.Next.CopyTo(point.Plastic, 0);
+                done[0] = tried;
             }
 
-            public override double[][] State => Points.Select(p => p.Plastic).ToArray();
+            public void StartStep() => done[0] = 0;
+
+            public override double[][] State => Points.Select(p => p.Plastic).Append(done).ToArray();
 
             public override double Size
             {
@@ -432,6 +441,7 @@ namespace FEMaster.Core
             public double Advance(double[] right, double[] moves, double[] scale, Func<double[], double[], double[]> elastic, double longest)
             {
                 const double exactly = 1 / 500.0; // how well the load at failure is found
+                foreach (var p in yielding.OfType<YieldingPart>()) p.StartStep();
                 Run(p => p.Try(Displacements, 0));
                 double[] start = Multiply(Displacements, scale, false), before = (double[])support.Clone();
                 foreach (var p in yielding) Add(start, p, p.Forces, -1);

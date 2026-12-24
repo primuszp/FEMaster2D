@@ -34,7 +34,7 @@ namespace FEMaster.Form
         private void AddCurves(string[] curves, int curve, Func<string[]> edit)
         {
             var table = (TableLayoutPanel)Controls[0];
-            curveBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Changes with time" };
+            curveBox = Theme.Choice("Changes with time");
             var label = new Label { Text = "Changes with time", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) };
             Fill(curves, curve);
             int last = curve;
@@ -169,7 +169,7 @@ namespace FEMaster.Form
 
             var fields = ValueDialog.NewTable();
             fields.Dock = DockStyle.None;
-            var material = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text };
+            var material = Theme.Choice("Material");
             material.Items.AddRange(Materials.Select(m => (object)m.Name).ToArray());
             fields.Controls.Add(new Label { Text = "Material", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) });
             fields.Controls.Add(material);

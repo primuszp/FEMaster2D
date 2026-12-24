@@ -1760,6 +1760,29 @@ namespace FEMaster.Tests
         }
 
         [Fact]
+        public void PulsesHaveTheirShapeAndAddUp()
+        {
+            foreach (var (shape, quarter, area) in new[] { (PulseShape.Haversine, 0.5, 0.5), (PulseShape.HalfSine, Math.Sqrt(0.5), 2 / Math.PI), (PulseShape.Triangle, 0.5, 0.5), (PulseShape.Trapezoid, 1, 0.75), (PulseShape.Block, 1, 1.0) })
+            {
+                var one = TimeCurve.Pulses("", shape, 0.1, new[] { 0.0 }, new[] { 2.0 }, 1);
+                Assert.Equal(2 * quarter, one.At(0.025, true), 8);
+                Assert.Equal(2, one.At(1.05, true), 8);
+                Assert.Equal(0, one.At(0.5, true), 8);
+                Assert.Equal(0, one.At(0, false), 8);
+                Assert.InRange(one.Points.Zip(one.Points.Skip(1)).Sum(p => (p.Second.Time - p.First.Time) * (p.First.Factor + p.Second.Factor) / 2) / (0.2 * area), 0.99, 1.0001);
+
+                // two axles so near that their pulses overlap
+                var both = TimeCurve.Pulses("", shape, 0.1, new[] { 0.3, 0.36 }, new[] { 1, 0.5 }, 0);
+                TimeCurve first = TimeCurve.Pulses("", shape, 0.1, new[] { 0.3 }, new[] { 1.0 }, 0), second = TimeCurve.Pulses("", shape, 0.1, new[] { 0.36 }, new[] { 0.5 }, 0);
+                foreach (double t in new[] { 0.1, 0.3, 0.31, 0.36, 0.377, 0.4, 0.45, 0.46, 0.7 })
+                    foreach (bool after in new[] { false, true }) Assert.Equal(first.At(t, after) + second.At(t, after), both.At(t, after), 7);
+            }
+            Assert.Throws<InvalidOperationException>(() => TimeCurve.Pulses("", PulseShape.Block, 0, new[] { 0.0 }, new[] { 1.0 }, 0));
+            Assert.Throws<InvalidOperationException>(() => TimeCurve.Pulses("", PulseShape.Block, 1, new[] { 0.0, 2 }, new[] { 1.0 }, 0));
+            Assert.Throws<InvalidOperationException>(() => TimeCurve.Pulses("", PulseShape.Block, 1, new[] { 0.0 }, new[] { 1.0 }, 0.5));
+        }
+
+        [Fact]
         public void TimeCurvesAreSavedAndReplaced()
         {
             var m = Meshed(2, Rect(0, 0, 10, 10));

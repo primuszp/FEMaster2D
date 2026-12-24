@@ -11,20 +11,22 @@ namespace FEMaster.Core
     /// <param name="Hardening">How much the yield stress grows for each unit of plastic strain.</param>
     /// <param name="Friction">Friction angle in degrees.</param>
     /// <param name="Dilation">Dilation angle in degrees: how much the material swells when it is sheared; 0 = keeps its volume.</param>
-    public readonly record struct Plasticity(double YieldStress, double Hardening = 0, double Cohesion = 0, double Friction = 0, double Dilation = 0)
+    /// <param name="Viscosity">Von Mises stress above the limit for a plastic strain rate of 1 (Perzyna's model with a linear law); 0 = flows at once.</param>
+    public readonly record struct Plasticity(double YieldStress, double Hardening = 0, double Cohesion = 0, double Friction = 0, double Dilation = 0, double Viscosity = 0)
     {
         public bool IsSet => YieldStress != 0 || Cohesion != 0 || Friction != 0;
 
         internal void Validate(Material material, ProblemTypes type)
         {
             if (this == default) return;
-            if (!(YieldStress >= 0 && Hardening >= 0 && Cohesion >= 0 && Friction >= 0 && Dilation >= 0) || !double.IsFinite(YieldStress + Hardening + Cohesion))
-                throw new InvalidOperationException("Yield stress, hardening, cohesion, friction angle and dilation angle cannot be negative.");
+            if (!(YieldStress >= 0 && Hardening >= 0 && Cohesion >= 0 && Friction >= 0 && Dilation >= 0 && Viscosity >= 0) || !double.IsFinite(YieldStress + Hardening + Cohesion + Viscosity))
+                throw new InvalidOperationException("Yield stress, hardening, cohesion, friction angle, dilation angle and viscosity cannot be negative.");
             if (!(Friction < 90)) throw new InvalidOperationException("The friction angle must be below 90 degrees.");
             if (!(Dilation <= Friction)) throw new InvalidOperationException("The dilation angle cannot be larger than the friction angle.");
             if (YieldStress > 0 && (Cohesion > 0 || Friction > 0))
                 throw new InvalidOperationException("Give either a yield stress (metals), or cohesion and friction angle (soils, concrete), not both.");
             if (Hardening > 0 && !(YieldStress > 0)) throw new InvalidOperationException("Hardening needs a yield stress.");
+            if (Viscosity > 0 && !IsSet) throw new InvalidOperationException("Viscosity of the plastic flow needs a yield stress, cohesion or friction angle.");
             if (material.PoissonRatio == 0.5) throw new InvalidOperationException("A material that yields needs a Poisson's ratio below 0.5.");
             if (type == ProblemTypes.PlaneStress && IsSet && YieldStress == 0 && Cohesion == 0)
                 throw new InvalidOperationException("Without cohesion a plate in plane stress has no strength.");
@@ -42,6 +44,9 @@ namespace FEMaster.Core
 
         /// <summary>Share of the elastic stiffness that is left; the stresses are given as if it were all there, so divided by this.</summary>
         public double Left { get; init; }
+
+        /// <summary>By how much the limit may be passed for a unit of plastic flow in this step; infinite if there is no time to flow.</summary>
+        public double Resistance { get; init; }
 
         /// <summary>The elastic 4x4 matrix; in plane stress the last row and column are 0.</summary>
         public readonly double[] Elastic;
@@ -137,7 +142,7 @@ namespace FEMaster.Core
             double size = Math.Sqrt((s[0] * s[0] + s[1] * s[1] + s[3] * s[3]) / 2 + s[2] * s[2]);
             double limit = (strength + growth * plastic[4]) / Left, over = size + eta * p - limit;
 
-            if (!(over > 1e-13 * (size + limit)))
+            if (!(over > 1e-13 * (size + limit)) || double.IsInfinity(Resistance))
             {
                 for (int i = 0; i < 4; i++) stress[i] = s[i] + (i == 2 ? 0 : p);
                 Isotropic(tangent, 1, 1);
@@ -145,14 +150,20 @@ namespace FEMaster.Core
                 return false;
             }
 
-            double stiffness = g + bulk * eta * swell + growth / Left / Math.Sqrt(3), flow = over / stiffness;
+            double stiffness = g + bulk * eta * swell + growth / Left / Math.Sqrt(3) + Resistance, flow = over / stiffness;
             double left = 1 - g * flow / size, pressure = p - bulk * swell * flow;
             if (left < 0) // beyond the tip of the cone: pulled apart
             {
                 left = 0;
-                pressure = limit / eta;
-                Isotropic(tangent, 1e-4, 1e-4); // 0, but a body that hangs on nothing else could not be solved
+                flow = size / g;
+                double both = Resistance + eta * eta * bulk;
+                flow += (eta * (p - bulk * swell * flow) - limit - Resistance * flow) / both;
+                pressure = (limit + Resistance * flow) / eta;
+                Isotropic(tangent, 1e-4, Math.Max(1e-4, Resistance / both)); // not 0: a body that hangs on nothing else could not be solved
                 tangent.CopyTo(symmetric);
+                double drop = size > 0 ? bulk * Resistance * (eta - swell) / both / size : 0;
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++) if (i != 2) tangent[i * 4 + j] += drop * s[j];
             }
             else
             {

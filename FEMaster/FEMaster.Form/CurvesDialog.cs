@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using FEMaster.Core;
@@ -17,6 +18,7 @@ namespace FEMaster.Form
         private readonly DataGridView grid;
         private readonly Chart chart = new Chart { Dock = DockStyle.Fill };
         private readonly Control details;
+        private readonly PulseDialog pulses = new PulseDialog(); // keeps its entries while this window is open
         private bool isShowing, isValid = true;
 
         /// <summary>Returns the curves with the index of the old one each comes from, or null if the user cancelled.</summary>
@@ -33,12 +35,14 @@ namespace FEMaster.Form
         {
             curves = present.Select((c, i) => (i, c)).ToList();
             Theme.Dialog(this);
+            Disposed += (s, e) => pulses.Dispose();
             Text = "Time curves";
-            ClientSize = new Size(LogicalToDeviceUnits(760), LogicalToDeviceUnits(500));
-            MinimumSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(420));
+            ClientSize = new Size(LogicalToDeviceUnits(880), LogicalToDeviceUnits(500));
+            MinimumSize = new Size(LogicalToDeviceUnits(860), LogicalToDeviceUnits(420));
             Padding = new Padding(LogicalToDeviceUnits(12));
 
             list = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Curves" };
+            Theme.DarkScrollBars(list);
             list.SelectedIndexChanged += (s, e) => { if (!isShowing) ShowCurve(); };
             var side = Column(list, Row(Tool("Add", AddCurve), Tool("Delete", DeleteCurve)));
 
@@ -63,9 +67,10 @@ namespace FEMaster.Form
             };
 
             var shapes = Row(Tool("Ramp", () => SetShape(p => new[] { (0, 0), (p, 1.0) })),
-                Tool("Pulse", () => SetShape(p => new[] { (0, 0), (0.05 * p, 1), (0.1 * p, 0.0) })),
+                Tool("Pulses...", MakePulses),
                 Tool("On / off", () => SetShape(p => new[] { (0, 1), (p / 2, 1), (p / 2, 0.0) })),
-                Tool("Sine", () => SetShape(p => TimeCurve.Sine("", p).Points)));
+                Tool("Sine", () => SetShape(p => TimeCurve.Sine("", p).Points)),
+                Tool("From file...", LoadFile));
             var middle = Column(grid, shapes);
             details = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };
             var table = (TableLayoutPanel)details;
@@ -90,7 +95,7 @@ namespace FEMaster.Form
             {
                 AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(3, 8, 3, 0),
                 Text = "A load is multiplied by the factor. For a temperature, 0 is the one at the start and 1 the given one.\n"
-                    + "Two rows with the same time make a jump. Rows can be pasted from a spreadsheet."
+                    + "Two rows with the same time make a jump. Rows can be pasted from a spreadsheet, or read from a file with a time and a factor in each row."
             };
             all.Controls.Add(help, 0, 1);
             all.SetColumnSpan(help, 2);
@@ -157,6 +162,31 @@ namespace FEMaster.Form
             double repeats = Math.Max(ValueDialog.Parse(period.Text) ?? 0, 0);
             curves[i] = (curves[i].From, curves[i].Curve with { Period = repeats, Points = shape(repeats > 0 ? repeats : 1) });
             ShowCurve();
+        }
+
+        private void MakePulses()
+        {
+            int i = list.SelectedIndex;
+            if (pulses.ShowDialog(this) != DialogResult.OK) return;
+            curves[i] = (curves[i].From, pulses.Curve with { Name = curves[i].Curve.Name });
+            ShowCurve();
+        }
+
+        // Measured values: a time and a factor in each row
+        private void LoadFile()
+        {
+            using (var dialog = new OpenFileDialog { Filter = "Tables (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    Paste(File.ReadAllText(dialog.FileName));
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
         }
 
         private void ShowCurve()
@@ -238,7 +268,7 @@ namespace FEMaster.Form
 
         private void Paste(string text)
         {
-            var rows = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(new[] { '\t', ';' }))
+            var rows = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(l.IndexOfAny(new[] { '\t', ';' }) < 0 ? new[] { ',' } : new[] { '\t', ';' }))
                 .Where(c => c.Length >= 2 && ValueDialog.Parse(c[0]) != null && ValueDialog.Parse(c[1]) != null).ToList(); // leaves out headings
             if (rows.Count == 0 || list.SelectedIndex < 0)
             {

@@ -292,6 +292,16 @@ namespace FEMaster.Form.Drawing
             const int x1 = 20, x2 = 40, yTop = 50, yBottom = 300;
             const int barH = yBottom - yTop;
             int last = ColorMap.Scale.Length - 1;
+            string name = Names.Of(ShowResult, model);
+            var labels = Enumerable.Range(0, 5).Select(i => (max - (max - min) * i / 4).ToString("G4")).ToArray();
+
+            // readable on every color of the body
+            using (var font = new Font("Segoe UI", 11.3f, GraphicsUnit.Pixel))
+            using (var back = new SolidBrush(Color.FromArgb(210, Theme.Panel)))
+            {
+                float width = Math.Max(g.MeasureString(name, font).Width - 3, x2 + 6 - x1 + labels.Max(l => g.MeasureString(l, font).Width));
+                g.FillRectangle(back, x1 - 10, yTop - 32, width + 20, barH + 50);
+            }
 
             for (int y = 0; y <= barH; y++)
                 using (var brush = new SolidBrush(Color.FromArgb(ColorMap.Scale[last - y * last / barH])))
@@ -299,12 +309,12 @@ namespace FEMaster.Form.Drawing
 
             using (var font = new Font("Segoe UI", 11.3f, GraphicsUnit.Pixel))
             {
-                g.DrawString(Names.Of(ShowResult, model), font, Brushes.White, new PointF(x1 - 3, yTop - 24));
+                g.DrawString(name, font, Brushes.White, new PointF(x1 - 3, yTop - 24));
                 for (int i = 0; i <= 4; i++)
                 {
                     int y = yTop + barH * i / 4;
                     g.DrawLine(Pens.White, x2, y, x2 + 4, y);
-                    g.DrawString((max - (max - min) * i / 4).ToString("G4"), font, Brushes.White, new PointF(x2 + 6, y - 6));
+                    g.DrawString(labels[i], font, Brushes.White, new PointF(x2 + 6, y - 8));
                 }
             }
         }

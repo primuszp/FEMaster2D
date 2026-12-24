@@ -56,6 +56,33 @@ namespace FEMaster.Form
             DarkTitleBar(form);
         }
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr window, string app, string idList);
+
+        /// <summary>Dark scroll bars, also in the parts of the control.</summary>
+        public static void DarkScrollBars(Control control)
+        {
+            void Set(object s, EventArgs e) => SetWindowTheme(control.Handle, "DarkMode_Explorer", null); // ignored by Windows versions that do not know it
+            control.HandleCreated += Set;
+            if (control.IsHandleCreated) Set(null, null);
+            foreach (Control part in control.Controls) DarkScrollBars(part);
+            control.ControlAdded += (s, e) => DarkScrollBars(e.Control);
+        }
+
+        public static ComboBox Choice(string name)
+        {
+            // Windows draws the closed list white, so it draws itself
+            var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Field, ForeColor = Text, AccessibleName = name };
+            box.DrawItem += (s, e) =>
+            {
+                bool isMarked = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+                using (var back = new SolidBrush(isMarked ? Accent : Field)) e.Graphics.FillRectangle(back, e.Bounds);
+                if (e.Index >= 0) TextRenderer.DrawText(e.Graphics, box.GetItemText(box.Items[e.Index]), e.Font, e.Bounds, box.Enabled ? Text : Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                if ((e.State & DrawItemState.ComboBoxEdit) != 0) e.DrawFocusRectangle();
+            };
+            return box;
+        }
+
         public static void Apply(PropertyGrid grid)
         {
             grid.BackColor = grid.HelpBackColor = grid.ViewBackColor = Panel;
@@ -65,6 +92,7 @@ namespace FEMaster.Form
             grid.DisabledItemForeColor = Dim;
             grid.SelectedItemWithFocusBackColor = Accent;
             grid.SelectedItemWithFocusForeColor = Color.White;
+            DarkScrollBars(grid);
         }
 
         public static DataGridView Grid(string name)
@@ -81,6 +109,7 @@ namespace FEMaster.Form
             grid.DefaultCellStyle.SelectionForeColor = Color.White;
             grid.ColumnHeadersDefaultCellStyle.BackColor = grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Bar;
             grid.ColumnHeadersDefaultCellStyle.ForeColor = Text;
+            DarkScrollBars(grid);
             return grid;
         }
 
