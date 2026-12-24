@@ -6,8 +6,82 @@ using FEMaster.Form.Drawing;
 
 namespace FEMaster.Form
 {
+    /// <summary>The material in the property panel, of the project or of an outline.</summary>
+    internal abstract class MaterialProperties
+    {
+        protected abstract Material Material { get; set; }
+
+        [Category("Material"), DisplayName("Young's modulus")]
+        public double YoungModulus { get => Material.YoungModulus; set => Material = Material with { YoungModulus = value }; }
+
+        [Category("Material"), DisplayName("Poisson's ratio")]
+        public double PoissonRatio { get => Material.PoissonRatio; set => Material = Material with { PoissonRatio = value }; }
+
+        private const string RelaxationHelp = "Viscoelastic material: each term is a share of the instantaneous Young's modulus that fades away with time as exp(-t / relaxation time). Empty = elastic.";
+
+        [Category("Material"), Description(RelaxationHelp)]
+        public RelaxationRow[] Relaxation
+        {
+            get => RelaxationRow.From(Material.Relaxation);
+            set => Material = Material with { Relaxation = RelaxationRow.ToTerms(value) };
+        }
+
+        [Category("Temperature"), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
+        public double Conductivity { get => Material.Thermal.Conductivity; set => Material = Material with { Thermal = Material.Thermal with { Conductivity = value } }; }
+
+        [Category("Temperature"), DisplayName("Heat capacity"), Description("Heat capacity per volume (density times specific heat). 0 = the temperature is steady from the start; otherwise the body warms up during the analysis time.")]
+        public double Capacity { get => Material.Thermal.Capacity; set => Material = Material with { Thermal = Material.Thermal with { Capacity = value } }; }
+
+        [Category("Temperature"), DisplayName("Expansion"), Description("Thermal expansion: free strain per degree.")]
+        public double Expansion { get => Material.Thermal.Expansion; set => Material = Material with { Thermal = Material.Thermal with { Expansion = value } }; }
+
+        [Category("Temperature"), DisplayName("WLF C1"), Description("Temperature makes a viscoelastic material relax faster: log10 of the time factor = -C1 (T - Tref) / (C2 + T - Tref). 0 = no effect.")]
+        public double C1 { get => Material.Thermal.C1; set => Material = Material with { Thermal = Material.Thermal with { C1 = value } }; }
+
+        [Category("Temperature"), DisplayName("WLF C2"), Description("Second constant of the WLF equation, in degrees. 0 = no effect.")]
+        public double C2 { get => Material.Thermal.C2; set => Material = Material with { Thermal = Material.Thermal with { C2 = value } }; }
+
+        [Category("Temperature"), DisplayName("WLF Tref"), Description("Temperature at which the relaxation times are given.")]
+        public double Reference { get => Material.Thermal.Reference; set => Material = Material with { Thermal = Material.Thermal with { Reference = value } }; }
+    }
+
+    /// <summary>What the property panel shows for an outline without its own material.</summary>
+    internal sealed class OutlineProperties
+    {
+        private readonly ModelEditor editor;
+        private readonly int contour;
+
+        public OutlineProperties(ModelEditor editor, int contour) { this.editor = editor; this.contour = contour; }
+
+        [Category("Outline"), DisplayName("Own material"), Description(RegionProperties.Help)]
+        public bool HasOwnMaterial { get => false; set { if (value) editor.SetRegion(contour, editor.Model.Materials[0] with { MeshSize = 0 }); } }
+    }
+
+    /// <summary>What the property panel shows for an outline with its own material.</summary>
+    internal sealed class RegionProperties : MaterialProperties
+    {
+        internal const string Help = "True: filled with its own material. False: a hole, or project material if nothing is around it.";
+
+        private readonly ModelEditor editor;
+        private readonly int contour;
+
+        public RegionProperties(ModelEditor editor, int contour) { this.editor = editor; this.contour = contour; }
+
+        protected override Material Material
+        {
+            get => editor.Model.Regions.First(r => r.Contour == contour);
+            set => editor.SetRegion(contour, value);
+        }
+
+        [Category("Outline"), DisplayName("Own material"), Description(Help)]
+        public bool HasOwnMaterial { get => true; set { if (!value) editor.SetRegion(contour, null); } }
+
+        [Category("Outline"), DisplayName("Element size"), Description("Largest element size in the outline; 0 = as in the project.")]
+        public double MeshSize { get => Material.MeshSize; set => Material = Material with { MeshSize = value }; }
+    }
+
     /// <summary>What the property panel shows when nothing is selected. Every change is one undoable edit.</summary>
-    internal sealed class ModelProperties
+    internal sealed class ModelProperties : MaterialProperties
     {
         private readonly ModelEditor editor;
 
@@ -17,41 +91,14 @@ namespace FEMaster.Form
 
         private void Edit(Action<Model> edit) => editor.Apply(m => { edit(m); m.ValidateMaterial(); });
 
-        [Category("Material"), DisplayName("Young's modulus")]
-        public double YoungModulus { get => Model.YoungModulus; set => Edit(m => m.YoungModulus = value); }
-
-        [Category("Material"), DisplayName("Poisson's ratio")]
-        public double PoissonRatio { get => Model.PoissonRatio; set => Edit(m => m.PoissonRatio = value); }
-
-        private const string RelaxationHelp = "Viscoelastic material: each term is a share of the instantaneous Young's modulus that fades away with time as exp(-t / relaxation time). Empty = elastic.";
-
-        [Category("Material"), Description(RelaxationHelp)]
-        public RelaxationRow[] Relaxation
+        protected override Material Material
         {
-            get => RelaxationRow.From(Model.Relaxation);
-            set => Edit(m => m.Relaxation = RelaxationRow.ToTerms(value));
+            get => Model.Materials[0];
+            set => Edit(m => (m.YoungModulus, m.PoissonRatio, m.Relaxation, m.Thermal) = (value.YoungModulus, value.PoissonRatio, value.Relaxation, value.Thermal));
         }
 
         [Category("Temperature"), DisplayName("At the start"), Description("Temperature of the whole body at the start, when it has no thermal stress. Without a temperature on an edge it stays like this.")]
         public double InitialTemperature { get => Model.InitialTemperature; set => Edit(m => m.InitialTemperature = value); }
-
-        [Category("Temperature"), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
-        public double Conductivity { get => Model.Thermal.Conductivity; set => Edit(m => m.Thermal = m.Thermal with { Conductivity = value }); }
-
-        [Category("Temperature"), DisplayName("Heat capacity"), Description("Heat capacity per volume (density times specific heat). 0 = the temperature is steady from the start; otherwise the body warms up during the analysis time.")]
-        public double Capacity { get => Model.Thermal.Capacity; set => Edit(m => m.Thermal = m.Thermal with { Capacity = value }); }
-
-        [Category("Temperature"), DisplayName("Expansion"), Description("Thermal expansion: free strain per degree.")]
-        public double Expansion { get => Model.Thermal.Expansion; set => Edit(m => m.Thermal = m.Thermal with { Expansion = value }); }
-
-        [Category("Temperature"), DisplayName("WLF C1"), Description("Temperature makes a viscoelastic material relax faster: log10 of the time factor = -C1 (T - Tref) / (C2 + T - Tref). 0 = no effect.")]
-        public double C1 { get => Model.Thermal.C1; set => Edit(m => m.Thermal = m.Thermal with { C1 = value }); }
-
-        [Category("Temperature"), DisplayName("WLF C2"), Description("Second constant of the WLF equation, in degrees. 0 = no effect.")]
-        public double C2 { get => Model.Thermal.C2; set => Edit(m => m.Thermal = m.Thermal with { C2 = value }); }
-
-        [Category("Temperature"), DisplayName("WLF Tref"), Description("Temperature at which the relaxation times are given.")]
-        public double Reference { get => Model.Thermal.Reference; set => Edit(m => m.Thermal = m.Thermal with { Reference = value }); }
 
         [Category("Time"), DisplayName("Analysis time"), Description("How long time curves, relaxation and heat are followed, in the unit of the relaxation times; 0 = only the first instant.")]
         public double AnalysisTime { get => Model.AnalysisTime; set => Edit(m => m.AnalysisTime = value); }

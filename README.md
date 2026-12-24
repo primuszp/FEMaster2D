@@ -22,6 +22,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Put supports, forces and pressure on an edge or corner with one click; they stay on the outline when the mesh changes
   - Infinite edges for ground that goes on beyond the model
   - Generate the mesh from the outlines; it follows when an outline point is moved
+  - Any outline can have its own material and element size: bushings, glued joints, reinforcement, bodies side by side
   - Horizontal layers with their own material and element size; the mesh follows their borders
   - Move or delete nodes, edit supports, loads and material, with undo and redo
   - Load and save FEM models with node coordinates, triangular elements, boundary conditions, and applied loads
@@ -126,6 +127,13 @@ Forces are totals for the full ring. Points on the axis cannot move radially; th
 beyond these edges, which suits a load on a half-space. The edges must be opposite the load. What the infinite part carries is not listed among the reactions.
 In plane problems a load that is not balanced has no finite displacement in an infinite body, so only stresses and differences of displacement are meaningful there.
 
+**Several materials:** draw a shape in or beside another one, choose the **Material** tool, click inside the shape and set *Own material* to True
+in the panel on the right; then give its values. Until then a shape inside another one is a hole. Shapes may share edges, so a strip can run
+right across a body, but they must not cross. Where shapes lie on each other, the smaller one counts; a shape inside a filled one is a hole again.
+The materials are fully bonded. Supports and loads act on the surface only, not on an edge between two materials.
+
+![Glued plate with a bushing](assets/materials.png)
+
 **Layers:** open *Layers* in the panel on the right. Each layer runs from its *Top* (y) down to the next one; the project material fills what is above.
 
 **Viscoelastic materials:** Young's modulus is the stiffness at the instant of loading. Each *Relaxation* term is a share of it that fades
@@ -164,7 +172,8 @@ The right mouse button pans, the wheel zooms, Esc returns to selection and Del d
 
 `.fem` files are comma separated text; `%` starts a comment. The optional 8th header value is the problem type: 0 plane stress, 1 plane strain, 2 axisymmetric.
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
-viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down) and `%!time`,
+outlines with their own material in `%!region` (outline number from 0, E, nu, element size),
+viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
 thermal data in `%!thermal` (numbered in the same way) and `%!temperature`,
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.

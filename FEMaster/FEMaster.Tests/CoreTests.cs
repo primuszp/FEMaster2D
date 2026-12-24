@@ -237,6 +237,195 @@ namespace FEMaster.Tests
             Assert.Throws<InvalidOperationException>(() => m.Analyse());
         }
 
+        private static Model With(Model m, params Region[] regions)
+        {
+            m.Regions = regions;
+            MeshGenerator.Generate(m);
+            return m;
+        }
+
+        private static double AreaOf(Model m, int material)
+            => Enumerable.Range(0, m.ElementsNo).Where(i => m.MaterialOf(i) == material).Sum(i =>
+            {
+                var e = m.Elements[i];
+                return CsTriangle.SignedDoubleArea(m.Nodes[e.Node1 - 1], m.Nodes[e.Node2 - 1], m.Nodes[e.Node3 - 1]) / 2;
+            });
+
+        // Two tubes on each other under inner pressure (Lame), as rings in the plane and as rectangles beside the axis.
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress)]
+        [InlineData(ProblemTypes.PlaneStrain)]
+        [InlineData(ProblemTypes.Axisymmetric)]
+        public void TwoTubesOnEachOtherAgreeWithTheory(ProblemTypes type)
+        {
+            const double a = 1, b = 1.5, c = 2, p = 10, e1 = 1000, nu1 = 0.3, e2 = 4000, nu2 = 0.2;
+            Model m;
+            if (type == ProblemTypes.Axisymmetric)
+            {
+                // plane strain along the axis; the second tube shares an edge with the first
+                m = new Model { MeshSize = 0.1, Contours = new[] { Rect(a, 0, b, 0.5), Rect(b, 0, c, 0.5) } };
+                m.Conditions = new[] { 0, 1 }.SelectMany(k => new[] { 0, 2 }.Select(i => new Condition(ConditionKind.Support, k, i, 1, 0, 1)))
+                    .Append(new Condition(ConditionKind.Pressure, 0, 3, 1, p, 0)).ToArray();
+                m = With(m, new Region(1, e2, nu2));
+            }
+            else
+            {
+                const int n = 96;
+                m = new Model { MeshSize = 0.12, Contours = new[] { Circle(0, 0, c, n), Circle(0, 0, b, n), Circle(0, 0, a, n) } };
+                m.Conditions = new[] { new Condition(ConditionKind.Pressure, 2, 0, n, p, 0), new Condition(ConditionKind.Support, 0, 0, 0, 0, 1),
+                    new Condition(ConditionKind.Support, 0, n / 2, 0, 0, 1), new Condition(ConditionKind.Support, 0, n / 4, 0, 1, 0) };
+                // the outer tube is the largest outline, the inner one is painted on it, and the smallest is a hole in that
+                m = With(m, new Region(0, e2, nu2), new Region(1, e1, nu1));
+            }
+            (m.YoungModulus, m.PoissonRatio, m.ProblemType, m.QuadraticElements) = (e1, nu1, type, true);
+            m.Analyse();
+
+            // the pressure q between the tubes makes them equally wide at b
+            bool stress = type == ProblemTypes.PlaneStress;
+            double E(double e, double nu) => stress ? e : e / (1 - nu * nu);
+            double N(double nu) => stress ? nu : nu / (1 - nu);
+            double Widening(double e, double nu, double ri, double ro, double pi, double po, double r)
+                => ((1 - N(nu)) * (pi * ri * ri - po * ro * ro) * r + (1 + N(nu)) * (pi - po) * ri * ri * ro * ro / r) / (E(e, nu) * (ro * ro - ri * ri));
+            double free = Widening(e1, nu1, a, b, p, 0, b), inner = Widening(e1, nu1, a, b, 0, 1, b), outer = Widening(e2, nu2, b, c, 1, 0, b);
+            double q = free / (outer - inner);
+
+            foreach (double r in new[] { a, b, c })
+            {
+                double expected = r < c ? Widening(e1, nu1, a, b, p, q, r) : Widening(e2, nu2, b, c, q, 0, r);
+                int node = NodesWhere(m, k => Math.Abs(k.X - r) < 1e-9 && k.Y >= -1e-9 && k.Y < 0.01).First();
+                Assert.Equal(1, m.GetDeformationX(node) / expected, 2);
+            }
+        }
+
+        [Fact]
+        public void AnOutlineWithTheSameMaterialChangesNothing()
+        {
+            var m = new Model { MeshSize = 0.5, YoungModulus = 1000, Contours = new[] { Rect(0, 0, 6, 4), Circle(3, 2, 1), new[] { (0.0, 0.0), (2, 0), (0, 3) } } };
+            m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 3, 1, 1, 0), new Condition(ConditionKind.Support, 0, 0, 0, 1, 1), new Condition(ConditionKind.Pressure, 0, 1, 1, -5, 0) };
+            With(m, new Region(1, 1000, 0.3), new Region(2, 1000, 0.3, 0.2)).Analyse();
+            Assert.Equal(24, Area(m), 9);
+            for (int i = 0; i < m.ElementsNo; i++) Assert.Equal(5, m.GetElementValue(ResultType.VonMises, i), 8);
+        }
+
+        [Fact]
+        public void AStripAcrossTheBodyActsAsALayer()
+        {
+            Model Bar(double top) => new Model
+            {
+                YoungModulus = 1000, PoissonRatio = 0, MeshSize = 1, Contours = new[] { Rect(0, 0, 4, 10) },
+                Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), new Condition(ConditionKind.Pressure, 0, 2, 1, 6, 0) }
+            };
+            var m = Bar(10);
+            m.Contours = m.Contours.Append(Rect(0, 3, 4, 7)).ToArray();
+            With(m, new Region(1, 50, 0, 0.5)).Analyse();
+            Assert.Equal(-(6.0 / 1000 * 6 + 6.0 / 50 * 4), m.Deformations.Min(), 9);
+            Assert.Equal(16, AreaOf(m, 1), 9);
+            var strain = m.GetCornerValues(ResultType.EpsilonY, out _, out _);
+            for (int i = 0; i < strain.Length; i++) Assert.Equal(m.MaterialOf(i / 3) == 1 ? -6.0 / 50 : -6.0 / 1000, strain[i], 9);
+
+            // a load across the strip acts on it too
+            m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 3, 1, 1, 1), new Condition(ConditionKind.Force, 0, 1, 1, 8, 0) };
+            m.Analyse();
+            Assert.Equal(-8, m.Reactions.Where((_, i) => i % 2 == 0).Sum(), 8);
+
+            // the border of the strip is inside the body
+            m.Conditions = m.Conditions.Append(new Condition(ConditionKind.Pressure, 1, 0, 1, 1, 0)).ToArray();
+            Assert.Contains("both sides", Assert.Throws<InvalidOperationException>(() => m.Analyse()).Message);
+        }
+
+        [Fact]
+        public void OutlinesArePaintedFromTheLargestToTheSmallest()
+        {
+            // plate; hole filled by an equal outline; ring of material with a hole; notch; part added on the right
+            var m = new Model { MeshSize = 1, Contours = new[] { Rect(0, 0, 20, 10), Rect(2, 2, 5, 5), Rect(2, 2, 5, 5), Rect(8, 2, 14, 8), Rect(9, 3, 13, 7), Rect(16, 9, 18, 10), Rect(20, 0, 22, 5) } };
+            m.Layers = new[] { new Layer(4, 7, 0) };
+            With(m, new Region(6, 1, 0), new Region(2, 1, 0), new Region(3, 1, 0));
+            Assert.Equal(new[] { 2, 3, 6 }, m.Regions.Select(r => r.Contour));
+            Assert.Equal(200 - 16 - 2 + 10, Area(m), 8);
+            Assert.Equal(9, AreaOf(m, 2), 8);
+            Assert.Equal(36 - 16, AreaOf(m, 3), 8);
+            Assert.Equal(10, AreaOf(m, 4), 8);
+            Assert.Equal(20 * 4 - 3 * 2 - 6 * 2, AreaOf(m, 1), 8);
+            Assert.Equal((-1, 2, 4), (m.MaterialAt(10, 5), m.MaterialAt(3, 3), m.MaterialAt(21, 1)));
+            Assert.Equal((4, -1), (m.OutlineAt(10, 5), m.OutlineAt(30, 5)));
+
+            // the free part of the right edge is what the added part leaves
+            Assert.Equal(((20.0, 5.0), (20.0, 10.0)), Assert.Single(m.FreeParts((20, 0), (20, 10))));
+            Assert.Throws<InvalidOperationException>(() => MeshGenerator.Validate(new[] { Rect(0, 0, 4, 4), Rect(3, 1, 5, 2) }));
+        }
+
+        [Fact]
+        public void MeshFollowsTouchingOutlinesInAnyShape()
+        {
+            for (int seed = 0; seed < 40; seed++)
+            {
+                var random = new Random(seed);
+                var shape = Enumerable.Range(0, 9).Select(i =>
+                {
+                    double t = 2 * Math.PI * (i + 0.5 * random.NextDouble()) / 9, r = 40 + 60 * random.NextDouble();
+                    return (X: r * Math.Cos(t), Y: r * Math.Sin(t));
+                }).ToArray();
+                (double, double) On(int edge, double t)
+                    => (shape[edge].X + t * (shape[(edge + 1) % 9].X - shape[edge].X), shape[edge].Y + t * (shape[(edge + 1) % 9].Y - shape[edge].Y));
+                // a wedge on a part of a slanted edge, and one on a whole edge and the side of the first
+                (double, double) p = On(1, 0.2), q = On(1, 0.7), center = (0, 0);
+                var contours = new[] { shape, new[] { p, q, center }, new[] { q, shape[2], center } };
+                var m = new Model { Contours = contours, Layers = new[] { new Layer(3, 1, 0) } };
+                With(m, new Region(1, 1, 0), new Region(2, 1, 0));
+
+                double Exact((double X, double Y)[] c) => Math.Abs(c.Select((u, i) => u.X * c[(i + 1) % c.Length].Y - c[(i + 1) % c.Length].X * u.Y).Sum()) / 2;
+                Assert.Equal(1, Area(m) / Exact(shape), 6);
+                Assert.Equal(1, AreaOf(m, 2) / Exact(contours[1]), 6);
+                Assert.Equal(1, AreaOf(m, 3) / Exact(contours[2]), 6);
+            }
+        }
+
+        [Fact]
+        public void HeatAndRelaxationUseTheMaterialOfTheOutline()
+        {
+            var m = new Model { YoungModulus = 100, PoissonRatio = 0, MeshSize = 1, Contours = new[] { Rect(0, 0, 4, 10), Rect(0, 0, 4, 5) }, Thermal = new Thermal(1, 0, 0, 0, 0, 0) };
+            m.Conditions = new[] { new Condition(ConditionKind.Temperature, 1, 0, 1, 0, 1), new Condition(ConditionKind.Temperature, 0, 2, 1, 40, 1), new Condition(ConditionKind.Support, 0, 0, 1, 1, 1) };
+            With(m, new Region(1, 100, 0) { Thermal = new Thermal(3, 0, 0, 0, 0, 0), Relaxation = new[] { new PronyTerm(0.5, 1) } });
+            m.Analyse();
+            Assert.Equal(10, m.Temperatures[NodesWhere(m, n => n.Y == 5).First()], 8); // 40 falls 1 : 3
+
+            m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), new Condition(ConditionKind.Pressure, 0, 2, 1, 2, 0) };
+            m.AnalysisTime = 100;
+            m.Analyse();
+            Assert.Equal(-(0.1 + 0.2), m.Deformations.Min(), 3); // the lower half ends with half the stiffness
+        }
+
+        [Fact]
+        public void OutlineMaterialsAreSavedRefinedAndRemoved()
+        {
+            var m = new Model { MeshSize = 2, Contours = new[] { Rect(0, 0, 10, 10), Rect(1, 1, 3, 3), Rect(5, 5, 8, 8) }, Layers = new[] { new Layer(4, 5, 0) } };
+            With(m, new Region(2, 70000.5, 0.25, 0.5) { Thermal = new Thermal(3, 1, 2, 0, 0, 0), Relaxation = new[] { new PronyTerm(0.25, 9) } });
+            var text = new StringWriter();
+            m.Write(text);
+            var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal(m.Regions.Single() with { Relaxation = back.Regions.Single().Relaxation }, back.Regions.Single());
+            Assert.Equal(m.Regions.Single().Relaxation, back.Regions.Single().Relaxation);
+            Assert.Equal(9, AreaOf(back, 2), 8);
+            Assert.Equal(9, AreaOf(MeshRefiner.Refine(m), 2), 8);
+            string bad = text.ToString().Replace("%!region 2 ", "%!region 7 ");
+            Exception problem = null;
+            Assert.Null(Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(bad)), e => problem = e));
+            Assert.IsType<InvalidDataException>(problem);
+
+            var editor = new ModelEditor();
+            editor.Open(m);
+            editor.RemoveContour(1);
+            Assert.Equal(1, editor.Model.Regions.Single().Contour);
+            Assert.Equal(100, Area(editor.Model), 8);
+            editor.SetRegion(1, null); // a hole again
+            Assert.Equal(91, Area(editor.Model), 8);
+            editor.Undo();
+            Assert.Equal(9, AreaOf(editor.Model, 2), 8);
+            Assert.Throws<InvalidOperationException>(() => editor.SetRegion(1, new Material(-1, 0)));
+            editor.RemoveContour(1);
+            Assert.Empty(editor.Model.Regions);
+        }
+
         [Fact]
         public void MeshFollowsTheLayersInAnyShape()
         {

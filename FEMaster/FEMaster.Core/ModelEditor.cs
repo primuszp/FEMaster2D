@@ -70,13 +70,27 @@ namespace FEMaster.Core
             });
         }
 
-        /// <summary>Deletes an outline with its supports and loads.</summary>
+        /// <summary>Fills an outline with its own material; null takes it away.</summary>
+        public void SetRegion(int contour, Material material)
+        {
+            Apply(m =>
+            {
+                var old = m.Regions.FirstOrDefault(r => r.Contour == contour);
+                m.Regions = m.Regions.Where(r => r.Contour != contour).Concat(material == null ? Array.Empty<Region>() : new[] { new Region(contour, material) }).ToArray();
+                m.ValidateMaterial();
+                if (m.IsMeshGenerated && old?.MeshSize != material?.MeshSize) MeshGenerator.Generate(m);
+            });
+        }
+
+        /// <summary>Deletes an outline with its material, supports and loads.</summary>
         public void RemoveContour(int index)
         {
             Apply(m =>
             {
                 m.Conditions = m.Conditions.Where(c => c.Contour != index)
                     .Select(c => c.Contour > index ? c with { Contour = c.Contour - 1 } : c).ToArray();
+                m.Regions = m.Regions.Where(r => r.Contour != index)
+                    .Select(r => r.Contour > index ? r with { Contour = r.Contour - 1 } : r).ToArray();
                 var rest = m.Contours.Where((_, i) => i != index).ToArray();
                 if (m.IsMeshGenerated) MeshGenerator.Generate(m, rest);
                 else m.Contours = rest;

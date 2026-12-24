@@ -26,6 +26,12 @@ namespace FEMaster.Form
         public static readonly Color Heat = Color.FromArgb(255, 170, 60);
         public static readonly Color Highlight = Color.FromArgb(255, 200, 60);
 
+        private static readonly Color[] RegionFills =
+            { Color.FromArgb(122, 92, 62), Color.FromArgb(62, 112, 86), Color.FromArgb(112, 74, 108), Color.FromArgb(112, 108, 62) };
+
+        /// <summary>Fill of an outline with its own material.</summary>
+        public static Color RegionFill(int region) => RegionFills[region % RegionFills.Length];
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 

@@ -211,6 +211,41 @@ namespace FEMaster.Tests
         }
 
         [Fact]
+        public void MaterialToolFillsAnOutline()
+        {
+            tool.Mode = EditMode.Rectangle;
+            Click(0, 0); Click(100, 50);
+            Click(0, 0); Click(40, 50); // shares three edges
+            tool.Mode = EditMode.Material;
+            Click(20, 25);
+            Assert.Equal((1, (string)null), (tool.SelectedContour, failure));
+            editor.SetRegion(1, new Material(5000, 0.3));
+            Assert.Equal(1, tool.SelectedContour); // stays, so that the panel does
+            Paint().Dispose();
+            editor.Apply(MeshGenerator.Generate);
+            using (var bitmap = Paint())
+            {
+                Color At2(double x) { var p = Point.Round(viewport.WorldToScreen(new Point2D(x, 25))); return bitmap.GetPixel(p.X, p.Y); }
+                Assert.Contains(Enumerable.Range(0, 40).Select(i => At2(15 + i * 0.2).ToArgb()), c => c == Color.FromArgb(122, 92, 62).ToArgb());
+                Assert.DoesNotContain(Enumerable.Range(0, 40).Select(i => At2(70 + i * 0.2).ToArgb()), c => c == Color.FromArgb(122, 92, 62).ToArgb());
+            }
+
+            // the edge between the materials takes no load, the rest of the outer edge does
+            Condition asked = null;
+            tool.AskLoad = c => asked = c with { X = 1 };
+            tool.Mode = EditMode.Pressure;
+            Click(40, 25);
+            Assert.Null(asked);
+            Assert.NotNull(failure);
+            Click(100, 25);
+            Assert.Equal((0, 1), (asked.Contour, asked.First));
+
+            tool.Mode = EditMode.Material;
+            Click(-20, 25);
+            Assert.Equal(-1, tool.SelectedContour);
+        }
+
+        [Fact]
         public void ZoomingFarIntoLayersStaysFast()
         {
             var m = CoreTests.Meshed(500, CoreTests.Rect(0, 0, 3000, 3000));

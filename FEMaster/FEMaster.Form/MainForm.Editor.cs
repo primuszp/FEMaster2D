@@ -196,7 +196,7 @@ namespace FEMaster.Form
             Add("Redo", Icons.Redo, "Redo (Ctrl+Y)", editor.Redo);
             bar.Items.Add(new ToolStripSeparator());
 
-            const string hole = " A shape inside another one is a hole.";
+            const string hole = " A shape inside another one is a hole, until Material gives it its own material. Shapes may share edges.";
             const string onEdge = " Point at an edge or corner and click.";
             modeButtons = new[]
             {
@@ -204,6 +204,7 @@ namespace FEMaster.Form
                 ModeButton(EditMode.Polygon, "Polygon", "Click the corners; click the first one, double-click or press Enter to close." + hole),
                 ModeButton(EditMode.Rectangle, "Rectangle", "Click two opposite corners." + hole),
                 ModeButton(EditMode.Circle, "Circle", "Click the center, then a point of the circle." + hole),
+                ModeButton(EditMode.Material, "Material", "Click inside a shape, then set Own material in the panel on the right."),
                 ModeButton(EditMode.Fixed, "Fixed", "Fix in both directions." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
@@ -429,7 +430,10 @@ namespace FEMaster.Form
         {
             UpdateHistory();
             bool hasNodes = editTool.Selection.Count > 0;
-            propertyGrid.SelectedObject = hasNodes ? new NodeProperties(editor, editTool) : (object)new ModelProperties(editor);
+            propertyGrid.SelectedObject = hasNodes ? new NodeProperties(editor, editTool)
+                : editTool.SelectedContour < 0 ? new ModelProperties(editor)
+                : model.Regions.Any(r => r.Contour == editTool.SelectedContour) ? new RegionProperties(editor, editTool.SelectedContour)
+                : (object)new OutlineProperties(editor, editTool.SelectedContour);
 
             if (editTool.Selection.Count == 1 && model.HasResults)
             {

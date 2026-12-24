@@ -48,7 +48,7 @@ namespace FEMaster.Core
                 for (int i = 0; i < values.Length; i++)
                 {
                     var n = Nodes[CornerNode(i)];
-                    if (Math.Abs(n.Y - y) > 1e-9 * (1 + Math.Abs(y)) || LayerOf(Elements[i / 3]) != layer) continue;
+                    if (Math.Abs(n.Y - y) > 1e-9 * (1 + Math.Abs(y)) || MaterialOf(i / 3) != layer) continue;
                     if (largest == null || sign * values[i] > largest.Value.Strain) largest = (sign * values[i], n.X);
                 }
             }

@@ -35,7 +35,7 @@ namespace FEMaster.Core
         }
 
         /// <summary>True if there is a time to follow and something that changes in it: loads, relaxation or heat.</summary>
-        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Relaxation.Length > 0 || Layers.Any(l => l.Relaxation.Length > 0));
+        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Materials.Any(m => m.Relaxation.Length > 0));
 
         /// <summary>Takes the results of another time step as those of the model.</summary>
         public void ShowTimeStep(int index)
@@ -58,8 +58,7 @@ namespace FEMaster.Core
 
             var mesh = new SolverMesh(this);
             int nDof = mesh.Nodes.Length * 2;
-            var materials = Layers.Select(l => new Elasticity(l.YoungModulus, l.PoissonRatio, ProblemType))
-                .Prepend(new Elasticity(YoungModulus, PoissonRatio, ProblemType)).ToArray();
+            var materials = Materials.Select(m => new Elasticity(m.YoungModulus, m.PoissonRatio, ProblemType)).ToArray();
 
             bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
             double axis = 1e-9 * Nodes.Max(n => Math.Abs(n.X)); // anything closer is on the axis
@@ -105,7 +104,9 @@ namespace FEMaster.Core
             for (int i = 0; i < nDof; i++)
                 if (isFixed[i] || (axisymmetric && i % 2 == 0 && mesh.Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
 
-            var expansion = Layers.Select(l => l.Thermal.Expansion).Prepend(Thermal.Expansion).ToArray();
+            var expansion = Materials.Select(m => m.Thermal.Expansion).ToArray();
+            if (HasTwoWheels && Regions.Length > 0)
+                throw new InvalidOperationException("A second wheel needs level layers; outlines with their own material are rings around the first wheel only.");
             if (HasTwoWheels && HasTemperatureEdges)
             {
                 // both would break the sum of the two wheels
@@ -122,7 +123,7 @@ namespace FEMaster.Core
             for (int i = 0; i < ElementsNo; i++)
             {
                 int[] nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement).ToArray();
-                int material = LayerOf(Elements[i]);
+                int material = MaterialOf(i);
                 var ke = new double[nodes.Length * nodes.Length * 4];
                 var forces = expansion[material] != 0 ? new double[nodes.Length * 6] : null;
                 Node a = mesh.Nodes[nodes[0]], b = mesh.Nodes[nodes[1]], c = mesh.Nodes[nodes[2]];
@@ -161,9 +162,9 @@ namespace FEMaster.Core
             List<Part> parts, bool[] free, bool[] isFixed, SortedDictionary<int, double[]> loadsOf)
         {
             var order = NestedDissection.Order(mesh.Nodes, mesh.Connectivity, mesh.PerElement);
-            var relaxation = Layers.Select(l => l.Relaxation).Prepend(Relaxation).ToArray();
+            var relaxation = Materials.Select(m => m.Relaxation).ToArray();
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
-            var thermal = Layers.Select(l => l.Thermal).Prepend(Thermal).ToArray();
+            var thermal = Materials.Select(m => m.Thermal).ToArray();
             foreach (var part in parts)
             {
                 int size = part.Nodes.Length * 2 + (part.Expansion != null ? 3 : 0);

@@ -88,7 +88,8 @@ namespace FEMaster.Form.Drawing
 
             if (ShowUndeformed)
             {
-                FillMesh(original, null, UndeformedFill);
+                var fills = model.Regions.Select((_, i) => new[] { Theme.RegionFill(i).ToArgb() }).ToArray();
+                FillMesh(original, null, UndeformedFill, fills);
                 DrawEdges(original, Theme.MeshLine);
             }
 
@@ -130,13 +131,14 @@ namespace FEMaster.Form.Drawing
             return points;
         }
 
-        private void FillMesh(PointF[] points, double[] corners, int[] scale)
+        private void FillMesh(PointF[] points, double[] corners, int[] scale, int[][] regions = null)
         {
             for (int i = 0; i < model.ElementsNo; i++)
             {
                 var e = model.Elements[i];
                 int a = e.Node1 - 1, b = e.Node2 - 1, c = e.Node3 - 1;
-                if (corners == null) layer.FillTriangle(points[a], points[b], points[c], 0, 0, 0, scale);
+                int region = regions?.Length > 0 ? model.MaterialOf(i) - model.Layers.Length - 1 : -1;
+                if (corners == null) layer.FillTriangle(points[a], points[b], points[c], 0, 0, 0, region >= 0 ? regions[region] : scale);
                 else layer.FillTriangle(points[a], points[b], points[c], corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2], scale);
             }
         }

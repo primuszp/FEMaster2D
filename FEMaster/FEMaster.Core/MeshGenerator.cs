@@ -51,49 +51,23 @@ namespace FEMaster.Core
             return (points.Max(p => p.X) - points.Min(p => p.X), points.Max(p => p.Y) - points.Min(p => p.Y));
         }
 
-        /// <summary>True if the point is in the material (even-odd rule).</summary>
+        /// <summary>True if the point is inside an odd number of the outlines.</summary>
         public static bool IsInside((double X, double Y)[][] contours, (double X, double Y) p)
+            => contours.Count(c => IsInside(c, p)) % 2 == 1;
+
+        internal static bool IsInside((double X, double Y)[] c, (double X, double Y) p)
         {
             bool inside = false;
-            foreach (var c in contours)
+            for (int i = 0, j = c.Length - 1; i < c.Length; j = i++)
             {
-                for (int i = 0, j = c.Length - 1; i < c.Length; j = i++)
-                {
-                    if (c[i].Y > p.Y != c[j].Y > p.Y &&
-                        p.X < (c[j].X - c[i].X) * (p.Y - c[i].Y) / (c[j].Y - c[i].Y) + c[i].X)
-                        inside = !inside;
-                }
+                if (c[i].Y > p.Y != c[j].Y > p.Y &&
+                    p.X < (c[j].X - c[i].X) * (p.Y - c[i].Y) / (c[j].Y - c[i].Y) + c[i].X)
+                    inside = !inside;
             }
             return inside;
         }
 
-        /// <summary>The parts of the horizontal line at y that run through the material, without those on an outline.</summary>
-        public static List<((double X, double Y) A, (double X, double Y) B)> LinesInside((double X, double Y)[][] contours, double y)
-        {
-            var crossings = new SortedSet<double>();
-            var onOutline = new HashSet<(double, double)>();
-            foreach (var c in contours)
-            {
-                for (int i = 0; i < c.Length; i++)
-                {
-                    var a = c[i];
-                    var b = c[(i + 1) % c.Length];
-                    if (a.Y == y) crossings.Add(a.X);
-                    if (a.Y == y && b.Y == y) onOutline.Add((Math.Min(a.X, b.X), Math.Max(a.X, b.X)));
-                    if (CrossesLine(a, b, y)) crossings.Add(CrossingX(a, b, y));
-                }
-            }
-            return crossings.Zip(crossings.Skip(1))
-                .Where(p => !onOutline.Contains(p) && IsInside(contours, ((p.First + p.Second) / 2, y)))
-                .Select(p => ((p.First, y), (p.Second, y))).ToList();
-        }
-
-        private static bool CrossesLine((double X, double Y) a, (double X, double Y) b, double y) => (a.Y - y) * (b.Y - y) < 0;
-
-        private static double CrossingX((double X, double Y) a, (double X, double Y) b, double y)
-            => a.X + (b.X - a.X) * (y - a.Y) / (b.Y - a.Y);
-
-        /// <summary>Throws if an outline is degenerate, or if outlines touch or cross.</summary>
+        /// <summary>Throws if an outline is degenerate, if it touches itself, or if outlines cross. Different outlines may share edges.</summary>
         public static void Validate((double X, double Y)[][] contours)
         {
             var edges = new List<(int Contour, int Index, (double X, double Y) A, (double X, double Y) B)>();
@@ -113,8 +87,9 @@ namespace FEMaster.Core
                 {
                     var f = edges[j];
                     bool neighbours = e.Contour == f.Contour && (e.B == f.A || f.B == e.A);
-                    if (neighbours ? FoldsBack(e.A, e.B, f.A, f.B) : Touch(e.A, e.B, f.A, f.B))
-                        throw new InvalidOperationException("The outlines must not touch or cross themselves or each other.");
+                    if (e.Contour != f.Contour ? Cross(e.A, e.B, f.A, f.B)
+                        : neighbours ? FoldsBack(e.A, e.B, f.A, f.B) : Touch(e.A, e.B, f.A, f.B))
+                        throw new InvalidOperationException("The outlines must not cross each other, and must not touch or cross themselves.");
                 }
             }
         }
@@ -134,6 +109,11 @@ namespace FEMaster.Core
             return Triangulation.Turn(a.X, a.Y, b.X, b.Y, c.X, c.Y) * Triangulation.Turn(a.X, a.Y, b.X, b.Y, d.X, d.Y) <= 0
                 && Triangulation.Turn(c.X, c.Y, d.X, d.Y, a.X, a.Y) * Triangulation.Turn(c.X, c.Y, d.X, d.Y, b.X, b.Y) <= 0;
         }
+
+        // True if the edges go through each other; touching, also along a part, is allowed.
+        private static bool Cross((double X, double Y) a, (double X, double Y) b, (double X, double Y) c, (double X, double Y) d)
+            => a != c && a != d && b != c && b != d && Touch(a, b, c, d)
+                && !Shape.IsOn(a, c, d) && !Shape.IsOn(b, c, d) && !Shape.IsOn(c, a, b) && !Shape.IsOn(d, a, b);
 
         #region Supports and loads
 
@@ -222,7 +202,9 @@ namespace FEMaster.Core
 
             private readonly (double X, double Y)[][] contours;
             private readonly Model model;
-            private readonly double[] sizes; // element size by layer
+            private readonly Shape shape;
+            private readonly double[] sizes; // element size by material
+            private readonly double smallest;
             private readonly double minLength;
             private readonly List<(double X, double Y)> points = new List<(double X, double Y)>();
             private readonly List<Triangle> triangles = new List<Triangle>();
@@ -239,15 +221,17 @@ namespace FEMaster.Core
             {
                 this.model = model;
                 double size = ElementSize(model);
-                sizes = model.Layers.Select(l => l.MeshSize > 0 ? l.MeshSize : size).Prepend(size).ToArray();
-                contours = model.Contours.Select(SplitAtLayers).ToArray();
+                shape = model.Shape;
+                sizes = model.Materials.Select(m => m.MeshSize > 0 ? m.MeshSize : size).ToArray();
+                smallest = sizes.Min();
+                contours = shape.Outlines.Select(SplitAtLayers).ToArray();
 
                 var edges = contours.SelectMany(c => c.Select((p, i) => (A: p, B: c[(i + 1) % c.Length]))).ToList();
-                minLength = Math.Min(sizes.Min(), edges.Min(e => Length(e.A, e.B))) / 20;
+                minLength = Math.Min(smallest, edges.Min(e => Length(e.A, e.B))) / 20;
 
                 // Only a quick check; Refine() counts the nodes that are really made.
                 var (width, height) = Extent(contours);
-                if (edges.Sum(e => Length(e.A, e.B) / SizeAt((e.A.Y + e.B.Y) / 2)) > MaxNodes || width * height / (sizes.Max() * sizes.Max()) > MaxNodes)
+                if (edges.Sum(e => Length(e.A, e.B) / SizeBeside(e.A, e.B)) > MaxNodes || width * height / (sizes.Max() * sizes.Max()) > MaxNodes)
                     throw new InvalidOperationException("The element size is too small for this drawing.");
 
                 // All points fall inside this first triangle.
@@ -259,7 +243,12 @@ namespace FEMaster.Core
                 AddTriangle(0, 1, 2);
             }
 
-            private double SizeAt(double y) => sizes[model.LayerAt(y)];
+            // Element size along an edge, by the finer side; infinite if there is no material on both.
+            private double SizeBeside((double X, double Y) a, (double X, double Y) b)
+            {
+                var (left, right) = shape.Beside(a, b);
+                return Math.Min(left < 0 ? double.PositiveInfinity : sizes[left], right < 0 ? double.PositiveInfinity : sizes[right]);
+            }
 
             // The outline with extra points where a layer begins.
             private (double X, double Y)[] SplitAtLayers((double X, double Y)[] contour)
@@ -267,24 +256,26 @@ namespace FEMaster.Core
                 return contour.SelectMany((a, i) =>
                 {
                     var b = contour[(i + 1) % contour.Length];
-                    return model.Layers.Where(l => CrossesLine(a, b, l.Top)).OrderBy(l => Math.Abs(l.Top - a.Y))
-                        .Select(l => (CrossingX(a, b, l.Top), l.Top)).Prepend(a);
+                    return model.Layers.Where(l => Shape.Crosses(a, b, l.Top)).OrderBy(l => Math.Abs(l.Top - a.Y))
+                        .Select(l => (Shape.CrossingX(a, b, l.Top), l.Top)).Prepend(a);
                 }).ToArray();
             }
 
             public void Run()
             {
+                var done = new HashSet<((double, double), (double, double))>();
                 foreach (var contour in contours)
                 {
                     for (int i = 0; i < contour.Length; i++)
                     {
                         var a = contour[i];
                         var b = contour[(i + 1) % contour.Length];
-                        AddSegments(a, b, SizeAt((a.Y + b.Y) / 2));
+                        if (done.Contains((b, a)) || !done.Add((a, b))) continue; // shared with another outline
+                        if (SizeBeside(a, b) is var size && size < double.PositiveInfinity) AddSegments(a, b, size);
                     }
                 }
                 for (int i = 0; i < model.Layers.Length; i++)
-                    foreach (var (a, b) in LinesInside(model.Contours, model.Layers[i].Top))
+                    foreach (var (a, b) in shape.LayerLines(model.Layers[i].Top))
                         AddSegments(a, b, Math.Min(sizes[i], sizes[i + 1]));
 
                 Refine();
@@ -334,7 +325,7 @@ namespace FEMaster.Core
                     }
 
                     if (encroaches) { if (!blocked) toCheck.Enqueue(t); }
-                    else if (IsInside(center)) Commit(center);
+                    else if (shape.At(center) >= 0) Commit(center);
                 }
             }
 
@@ -378,8 +369,11 @@ namespace FEMaster.Core
                 double shortest = Math.Min(ab, Math.Min(bc, ca));
                 double radius = ab * bc * ca / (2 * Math.Abs(Turn(a.X, a.Y, b.X, b.Y, c.X, c.Y)));
 
-                bool tooLarge = radius > 0.7 * SizeAt((a.Y + b.Y + c.Y) / 3);
                 bool tooSkinny = radius > 1.42 * shortest && shortest > minLength; // smallest angle below 20.6 degrees
+                if (!tooSkinny && !(radius > 0.7 * smallest)) return false;
+                int material = shape.At(Center(t));
+                if (material < 0) return false;
+                bool tooLarge = radius > 0.7 * sizes[material];
                 if (tooSkinny && !tooLarge)
                 {
                     // A sharp corner of the outline cannot be improved.
@@ -387,7 +381,7 @@ namespace FEMaster.Core
                     int p = apex == t.A ? t.B : t.A, q = apex == t.C ? t.B : t.C;
                     if (segments.Contains(Undirected(apex, p)) && segments.Contains(Undirected(apex, q))) return false;
                 }
-                return (tooLarge || tooSkinny) && IsInside(Center(t));
+                return tooLarge || tooSkinny;
             }
 
             #region Delaunay insertion (Bowyer-Watson)
@@ -526,7 +520,7 @@ namespace FEMaster.Core
                 for (int i = 0; i < triangles.Count; i++)
                 {
                     var t = triangles[i];
-                    if (!alive[i] || t.A < 3 || t.B < 3 || t.C < 3 || !IsInside(Center(t))) continue;
+                    if (!alive[i] || t.A < 3 || t.B < 3 || t.C < 3 || shape.At(Center(t)) < 0) continue;
                     elements.Add(new TriangleElement(elements.Count + 1, NodeNo(t.A), NodeNo(t.B), NodeNo(t.C)));
                 }
                 model.Nodes = nodes.ToArray();
@@ -554,8 +548,6 @@ namespace FEMaster.Core
                 double ax = points[a].X - p.X, ay = points[a].Y - p.Y, bx = points[b].X - p.X, by = points[b].Y - p.Y;
                 return ax * bx + ay * by < -1e-9 * (Math.Abs(ax * bx) + Math.Abs(ay * by));
             }
-
-            private bool IsInside((double X, double Y) p) => MeshGenerator.IsInside(contours, p);
 
             private (double X, double Y) Circumcenter(Triangle t)
             {
