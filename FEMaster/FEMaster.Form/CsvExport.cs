@@ -13,7 +13,7 @@ namespace FEMaster.Form
     /// </summary>
     public static class CsvExport
     {
-        private static readonly ResultType[] Types = Enum.GetValues<ResultType>().Where(t => t != ResultType.None).ToArray();
+        private static IEnumerable<ResultType> Types(Model m) => Enum.GetValues<ResultType>().Where(t => t != ResultType.None && (t != ResultType.PlasticStrain || m.CornerPlastic != null));
 
         /// <summary>The shown time step along a line; an empty row stands for a gap in the body.</summary>
         public static void Section(TextWriter writer, Model m, List<SectionPoint[]> runs, CultureInfo culture)
@@ -45,15 +45,15 @@ namespace FEMaster.Form
         /// <summary>All time steps at one node.</summary>
         public static void History(TextWriter writer, Model m, int node, CultureInfo culture)
         {
-            var columns = Types.Select(t => m.History(t, node)).ToArray();
+            var columns = Types(m).Select(t => m.History(t, node)).ToArray();
             Row(writer, culture, new object[] { "Time" }.Concat(Headers(m)));
             for (int s = 0; s < columns[0].Length; s++)
                 Row(writer, culture, columns.Select(c => (object)c[s].Value).Prepend(columns[0][s].Time));
         }
 
-        private static IEnumerable<object> Headers(Model m) => Types.Select(t => Names.Of(t, m));
+        private static IEnumerable<object> Headers(Model m) => Types(m).Select(t => Names.Of(t, m));
 
-        private static double[][] Values(Model m) => Types.Select(t => m.GetCornerValues(t, out _, out _)).ToArray();
+        private static double[][] Values(Model m) => Types(m).Select(t => m.GetCornerValues(t, out _, out _)).ToArray();
 
         private static void Row(TextWriter writer, CultureInfo culture, IEnumerable<object> cells)
         {

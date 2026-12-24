@@ -14,6 +14,9 @@ namespace FEMaster.Core
             new[] { (A: 0.445948490915965, Weight: 0.223381589678011), (A: 0.091576213509771, Weight: 0.109951743655322) }
                 .SelectMany(g => new[] { (1 - 2 * g.A, g.A, g.A, g.Weight), (g.A, 1 - 2 * g.A, g.A, g.Weight), (g.A, g.A, 1 - 2 * g.A, g.Weight) }).ToArray();
 
+        /// <summary>Area coordinates of the three points where the strain is most accurate.</summary>
+        public static readonly (double P, double Q, double R)[] Inner = { (2 / 3.0, 1 / 6.0, 1 / 6.0), (1 / 6.0, 2 / 3.0, 1 / 6.0), (1 / 6.0, 1 / 6.0, 2 / 3.0) };
+
         private readonly double b1, b2, b3, c1, c2, c3, x1, x2, x3, area, thickness;
         private readonly bool axisymmetric;
 
@@ -68,6 +71,21 @@ namespace FEMaster.Core
             }
         }
 
+        /// <summary>Fills the strain for each displacement at one of the <see cref="Inner"/> points: 4 rows of 12. Returns the share of the volume.</summary>
+        public double Strains((double P, double Q, double R) at, Span<double> rows)
+        {
+            Span<double> dx = stackalloc double[6], dy = stackalloc double[6], h = stackalloc double[6];
+            double radius = Shape(at.P, at.Q, at.R, dx, dy, h);
+            rows.Clear();
+            for (int i = 0; i < 6; i++)
+            {
+                rows[2 * i] = rows[24 + 2 * i + 1] = dx[i];
+                rows[12 + 2 * i + 1] = rows[24 + 2 * i] = dy[i];
+                rows[36 + 2 * i] = h[i];
+            }
+            return area / 3 * (axisymmetric ? 2 * Math.PI * radius : thickness);
+        }
+
         /// <summary>Fills the 12x3 matrix that turns free (thermal) strains at the corners into nodal forces.</summary>
         public void Expansion(in Elasticity d, Span<double> matrix)
         {
@@ -100,8 +118,7 @@ namespace FEMaster.Core
             corners.Clear();
             for (int k = 0; k < 3; k++)
             {
-                const double far = 1 / 6.0, near = 2 / 3.0;
-                Shape(k == 0 ? near : far, k == 1 ? near : far, k == 2 ? near : far, dx, dy, h);
+                Shape(Inner[k].P, Inner[k].Q, Inner[k].R, dx, dy, h);
                 strain.Clear();
                 for (int i = 0; i < 6; i++)
                 {

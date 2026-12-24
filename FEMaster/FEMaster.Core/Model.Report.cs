@@ -19,6 +19,14 @@ namespace FEMaster.Core
             foreach (var l in Layers.Where(l => l.Bond != null)) sb.AppendLine($"Bond at y = {l.Top}: {l.Bond}");
             foreach (var r in Regions.Where(r => r.Bond != null)) sb.AppendLine($"Bond around outline {r.Contour + 1}: {r.Bond}");
             if (Materials.Any(HasBodyForce)) sb.AppendLine($"Gravity: {Gravity} downwards; rotation: {Rotation}; densities: {string.Join(", ", Materials.Select(m => m.Density))}");
+            var materials = Materials;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                if (materials[i].Plasticity is not { IsSet: true } law) continue;
+                string name = i == 0 ? "Material" : i <= Layers.Length ? $"Material below y = {Layers[i - 1].Top}" : $"Material in outline {Regions[i - 1 - Layers.Length].Contour + 1}";
+                sb.AppendLine(name + (law.YieldStress > 0 ? $" yields at {law.YieldStress}, hardening {law.Hardening}" : $" yields: cohesion {law.Cohesion}, friction angle {law.Friction}, dilation angle {law.Dilation}"));
+            }
+            if (Failure != null) sb.AppendLine(Failure);
             if (Split != null) sb.AppendLine($"Largest slip: {Split.Origins.Distinct().Max(SlipAt)}");
             if (QuadraticElements) sb.AppendLine("Six-node elements; stresses and strains are those in the middle of the element");
             if (HasTwoWheels) sb.AppendLine($"Two wheels, {WheelSpacing} apart; x = distance from the first, towards the second; z = across");
@@ -67,13 +75,14 @@ namespace FEMaster.Core
             // Element stresses and strains
 
             sb.AppendLine("Stresses and Strains:");
-            sb.AppendLine(string.Join("\t\t", "Element", "sx", "sy", "txy", "sz", "ex", "ey", "gamma_xy", "ez"));
+            sb.AppendLine(string.Join("\t\t", "Element", "sx", "sy", "txy", "sz", "ex", "ey", "gamma_xy", "ez") + (CornerPlastic != null ? "\t\tplastic" : ""));
 
             ResultType[] columns =
             {
                 ResultType.SigmaX, ResultType.SigmaY, ResultType.TauXY, ResultType.SigmaZ,
                 ResultType.EpsilonX, ResultType.EpsilonY, ResultType.GammaXY, ResultType.EpsilonZ
             };
+            if (CornerPlastic != null) columns = columns.Append(ResultType.PlasticStrain).ToArray();
             for (int i = 0; i < ElementsNo; i++)
                 sb.AppendLine($"{i + 1}\t\t" + string.Join("\t\t", columns.Select(type => GetElementValue(type, i))));
             sb.AppendLine("");

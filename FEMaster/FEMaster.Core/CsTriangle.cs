@@ -52,6 +52,20 @@ namespace FEMaster.Core
             }
         }
 
+        /// <summary>Fills the strain for each displacement: 4 rows of 6.</summary>
+        public void Strains(Span<double> rows)
+        {
+            Span<double> b = stackalloc double[] { b1, b2, b3 };
+            Span<double> c = stackalloc double[] { c1, c2, c3 };
+            rows.Clear();
+            for (int i = 0; i < 3; i++)
+            {
+                rows[2 * i] = rows[12 + 2 * i + 1] = b[i];
+                rows[6 + 2 * i + 1] = rows[12 + 2 * i] = c[i];
+                rows[18 + 2 * i] = h;
+            }
+        }
+
         /// <summary>Fills the 3x3 matrix of heat conduction.</summary>
         public void Conductivity(double conductivity, Span<double> matrix)
         {

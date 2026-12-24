@@ -179,6 +179,17 @@ away as `exp(-t / relaxation time)`: `E(t) = E * (1 - sum of shares + sum of sha
 so a pure fluid is not possible; Poisson's ratio is constant. Set the *Analysis time*, and the *Load duration* if the load is taken off again.
 Loads that need more than on and off follow time curves (below). The slider below the drawing picks the time of every result shown, the report and the pavement life included.
 
+**Materials that yield:** under *Yielding* give the material its strength; it then keeps a permanent strain, shown as *Plastic strain*.
+- Metals: *Yield stress* (von Mises), and *Hardening* if the yield stress grows with the plastic strain.
+- Soils and concrete: *Cohesion* and *Friction angle*, and *Dilation angle* if the material swells while it is sheared (Drucker-Prager). In plane strain
+  the strength is exactly that of Mohr-Coulomb, otherwise it is the same in compression.
+
+This works with both kinds of element in every problem type, also beside layers, outlines, bonds, temperatures, time curves and infinite edges; the infinite
+ground itself and the bonds stay elastic. The weight is put on first, then the loads in steps. If the body cannot carry them all, the program tells at which share of the load
+it fails and shows the results at that load. To see what is left after unloading, set *Analysis time* and *Load duration*, or use a time curve.
+Three-node elements that yield share their change of volume with a neighbour, so that they are not too stiff; for soils with dilation use six-node elements or a fine mesh.
+A material cannot both relax and yield, a second wheel needs elastic materials, and displacements are taken as small.
+
 **Temperature:** set *At the start* for the whole body, and click edges with the **Temp.** tool to give them another temperature; heat does not pass
 through the other edges. The temperature is computed first and then acts on the stresses (not the other way round):
 - *Expansion* strains the material where it is not at the starting temperature. These strains are part of all results, also of those for the pavement life;
@@ -198,7 +209,7 @@ Set the *Analysis time*, in the same unit as the curves. Examples:
 - daily temperature: a sine curve that repeats after a day, or measured values pasted from a spreadsheet
 
 The chart above the slider shows the displayed result at the selected node over time. The body follows without inertia, so vibrations and
-impacts are not covered. Viscoelastic strain recovers in the end; permanent (plastic) strain is not computed. Loads on single nodes stay constant.
+impacts are not covered. Viscoelastic strain recovers in the end; only materials that yield keep a permanent strain. Loads on single nodes stay constant.
 If the results of all moments take more than about 1 GB, only those at the corners of the curves are kept.
 
 ![Time curves](assets/time-curves.png)
@@ -233,7 +244,8 @@ The right mouse button pans, the wheel zooms, Esc returns to selection and Del d
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
 outlines with their own material in `%!region` (outline number from 0, E, nu, element size),
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
-thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` and densities in `%!density` (also), gravity and rotation in `%!body`,
+thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` and densities in `%!density` (also),
+strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle), gravity and rotation in `%!body`,
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 

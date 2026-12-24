@@ -7,13 +7,13 @@ namespace FEMaster.Form
     internal static class Names
     {
         private static readonly string[] Plane =
-            { "No result", "σx", "σy", "τxy", "σz (out of plane)", "von Mises stress", "εx", "εy", "γxy", "εz (out of plane)", "ux", "uy", "Displacement", "Temperature" };
+            { "No result", "σx", "σy", "τxy", "σz (out of plane)", "von Mises stress", "εx", "εy", "γxy", "εz (out of plane)", "Plastic strain", "ux", "uy", "Displacement", "Temperature" };
         private static readonly string[] Axisymmetric =
-            { "No result", "σr (radial)", "σz (axial)", "τrz", "σθ (hoop)", "von Mises stress", "εr (radial)", "εz (axial)", "γrz", "εθ (hoop)", "ur", "uz", "Displacement", "Temperature" };
+            { "No result", "σr (radial)", "σz (axial)", "τrz", "σθ (hoop)", "von Mises stress", "εr (radial)", "εz (axial)", "γrz", "εθ (hoop)", "Plastic strain", "ur", "uz", "Displacement", "Temperature" };
 
         // In the plane through the centers of two wheels
         private static readonly string[] TwoWheels =
-            { "No result", "σx (along axle)", "σz (vertical)", "τxz", "σy (across)", "von Mises stress", "εx (along axle)", "εz (vertical)", "γxz", "εy (across)", "ux", "uz", "Displacement", "Temperature" };
+            { "No result", "σx (along axle)", "σz (vertical)", "τxz", "σy (across)", "von Mises stress", "εx (along axle)", "εz (vertical)", "γxz", "εy (across)", "Plastic strain", "ux", "uz", "Displacement", "Temperature" };
 
         /// <summary>Names in the order of <see cref="ResultType"/>.</summary>
         public static string[] Results(Model m)

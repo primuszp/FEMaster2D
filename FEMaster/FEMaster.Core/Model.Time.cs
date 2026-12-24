@@ -85,7 +85,7 @@ namespace FEMaster.Core
         // Which moments to keep the results of: all, or only the corners of the curves if all would take too much memory.
         private Func<Moment, bool> Kept(List<Moment> moments)
         {
-            double most = Math.Max(ResultMemory / (ElementsNo * 24.0 + NodesNo * 5.0) / sizeof(double), 50);
+            double most = Math.Max(ResultMemory / (ElementsNo * 27.0 + NodesNo * 5.0) / sizeof(double), 50);
             if (moments.Count <= most) return _ => true;
             if (moments.Count(m => m.IsCorner) > most)
                 throw new InvalidOperationException($"The time curves need the results of {moments.Count(m => m.IsCorner)} moments; this mesh has room for {(int)most}. Shorten the analysis time.");
@@ -108,6 +108,7 @@ namespace FEMaster.Core
                     ResultType.Ux => x,
                     ResultType.Uy => y,
                     >= ResultType.Ux => Math.Sqrt(x * x + y * y),
+                    ResultType.PlasticStrain => corners.Average(i => s.CornerPlastic?[i] ?? 0),
                     _ => corners.Average(i => Pick(type, s.CornerStresses.AsSpan(i * 4, 4), s.CornerStrains.AsSpan(i * 4, 4)))
                 });
             }).ToArray();

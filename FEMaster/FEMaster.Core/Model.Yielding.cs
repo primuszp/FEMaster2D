@@ -1,0 +1,422 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FEMaster.Core
+{
+    // Materials that yield. The load then grows in steps, and every step is solved with Newton's method.
+    public partial class Model
+    {
+        /// <summary>What stopped the analysis before the whole load was on; null if the body carries it.</summary>
+        public string Failure { get; private set; }
+
+        private sealed class YieldPoint
+        {
+            public int Element;
+            public (double P, double Q, double R) At; // area coordinates in the element
+            public double[] B; // strain for the displacements of the part, 4 rows
+            public double Volume, FreeBefore, Free;
+            public readonly double[] Plastic = new double[5], Next = new double[5]; // strain and its accumulated length: at the last solved load, and tried
+            public readonly double[] Stress = new double[4], Strain = new double[4];
+        }
+
+        // An element whose material yields. Neighbours with constant strain share one change of volume (F-bar patch):
+        // on their own they could hardly yield without changing their volume, and would be far too strong.
+        private sealed class YieldingPart : Part
+        {
+            public readonly YieldPoint[] Points;
+            public readonly YieldLaw Law;
+            public readonly double[] Forces; // what the elastic forces are too large by
+            public readonly double[] Tangent, Symmetric;
+            public bool Yields;
+
+            public YieldingPart(int[] nodes, int material, YieldPoint[] points, YieldLaw law) : base(nodes, material, new double[nodes.Length * nodes.Length * 4], null)
+            {
+                (Points, Law) = (points, law);
+                (Tangent, Symmetric, Forces) = (new double[Stiffness.Length], new double[Stiffness.Length], new double[nodes.Length * 2]);
+                foreach (var point in points) AddStiffness(Stiffness, point, law.Elastic);
+            }
+
+            private void AddStiffness(double[] matrix, YieldPoint point, ReadOnlySpan<double> d)
+            {
+                int n = Nodes.Length * 2;
+                Span<double> db = stackalloc double[4];
+                for (int c = 0; c < n; c++)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        db[i] = 0;
+                        for (int j = 0; j < 4; j++) db[i] += d[i * 4 + j] * point.B[j * n + c];
+                    }
+                    for (int r = 0; r < n; r++)
+                        for (int i = 0; i < 4; i++) matrix[r * n + c] += point.Volume * point.B[i * n + r] * db[i];
+                }
+            }
+
+            /// <summary>Stresses, forces and stiffness for these displacements, at this share of the step.</summary>
+            public void Try(double[] u, double share)
+            {
+                int n = Nodes.Length * 2;
+                Span<double> strain = stackalloc double[4], tangent = stackalloc double[16], symmetric = stackalloc double[16];
+                Array.Clear(Forces);
+                Array.Clear(Tangent);
+                Array.Clear(Symmetric);
+                Yields = false;
+                foreach (var point in Points)
+                {
+                    strain.Clear();
+                    for (int i = 0; i < 4; i++)
+                        for (int c = 0; c < n; c++) strain[i] += point.B[i * n + c] * u[Nodes[c / 2] * 2 + c % 2];
+                    strain.CopyTo(point.Strain);
+                    double free = point.FreeBefore + share * (point.Free - point.FreeBefore);
+                    for (int i = 0; i < 4; i++) if (i != 2) strain[i] -= free;
+                    point.Plastic.CopyTo(point.Next, 0);
+                    Yields |= Law.Stress(strain, point.Next, point.Stress, tangent, symmetric);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        double less = -point.Stress[i];
+                        for (int j = 0; j < 4; j++) less += Law.Elastic[i * 4 + j] * point.Strain[j];
+                        for (int c = 0; c < n; c++) Forces[c] += point.Volume * point.B[i * n + c] * less;
+                    }
+                    AddStiffness(Tangent, point, tangent);
+                    AddStiffness(Symmetric, point, symmetric);
+                    point.Strain[3] = strain[3] + free;
+                }
+                // keeps the matrix away from 0 where everything yields; it only leads the solver
+                for (int i = 0; i < Symmetric.Length; i++) Symmetric[i] += 1e-4 * (Stiffness[i] - Symmetric[i]);
+            }
+        }
+
+        private IEnumerable<YieldingPart> YieldingParts(SolverMesh mesh, bool[] yields)
+        {
+            bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
+            var laws = Materials.Select((m, i) => yields[i] ? new YieldLaw(m, ProblemType) : default).ToArray();
+            foreach (int[] patch in QuadraticElements || ProblemType == ProblemTypes.PlaneStress
+                ? Enumerable.Range(0, ElementsNo).Where(i => yields[MaterialOf(i)]).Select(i => new[] { i }) : Patches(mesh, yields))
+            {
+                var nodes = new List<int>();
+                foreach (int i in patch)
+                    foreach (int n in mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement))
+                        if (!nodes.Contains(n)) nodes.Add(n);
+                int size = nodes.Count * 2;
+                var points = new List<YieldPoint>();
+                foreach (int i in patch)
+                {
+                    var own = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement).ToArray();
+                    Node a = mesh.Nodes[own[0]], b = mesh.Nodes[own[1]], c = mesh.Nodes[own[2]];
+                    var strains = new double[mesh.PerElement * 8];
+                    if (QuadraticElements)
+                    {
+                        var triangle = new QuadraticTriangle(a, b, c, Thickness, axisymmetric);
+                        foreach (var at in QuadraticTriangle.Inner)
+                            points.Add(new YieldPoint { Element = i, At = at, Volume = triangle.Strains(at, strains), B = (double[])strains.Clone() });
+                        continue;
+                    }
+                    var flat = new CsTriangle(a, b, c, Thickness, axisymmetric);
+                    flat.Strains(strains);
+                    var all = new double[4 * size];
+                    for (int row = 0; row < 4; row++)
+                        for (int k = 0; k < 6; k++) all[row * size + nodes.IndexOf(own[k / 2]) * 2 + k % 2] = strains[row * 6 + k];
+                    points.Add(new YieldPoint { Element = i, At = (1 / 3.0, 1 / 3.0, 1 / 3.0), Volume = flat.Volume, B = all });
+                }
+                if (patch.Length > 1)
+                {
+                    double volume = points.Sum(p => p.Volume);
+                    for (int k = 0; k < size; k++)
+                    {
+                        double Change(YieldPoint p) => p.B[k] + p.B[size + k] + p.B[3 * size + k];
+                        double mean = points.Sum(p => p.Volume * Change(p)) / volume;
+                        foreach (var p in points)
+                        {
+                            double more = (mean - Change(p)) / 3;
+                            p.B[k] += more;
+                            p.B[size + k] += more;
+                            p.B[3 * size + k] += more;
+                        }
+                    }
+                }
+                yield return new YieldingPart(nodes.ToArray(), MaterialOf(patch[0]), points.ToArray(), laws[MaterialOf(patch[0])]);
+            }
+        }
+
+        // Pairs of elements of one material with a common side, as many as possible; an element that is left over joins a pair.
+        private List<int[]> Patches(SolverMesh mesh, bool[] yields)
+        {
+            var neighbours = Enumerable.Range(0, ElementsNo).Select(_ => new List<(int Element, double Length)>(3)).ToArray();
+            var open = new Dictionary<(int, int), int>();
+            for (int i = 0; i < ElementsNo * 3; i++)
+            {
+                int a = mesh.Connectivity[i], b = mesh.Connectivity[i - i % 3 + (i + 1) % 3], element = i / 3;
+                if (!yields[MaterialOf(element)]) continue;
+                var key = a < b ? (a, b) : (b, a);
+                if (!open.Remove(key, out int other)) { open[key] = element; continue; }
+                if (MaterialOf(other) != MaterialOf(element)) continue;
+                double length = Math.Pow(mesh.Nodes[a].X - mesh.Nodes[b].X, 2) + Math.Pow(mesh.Nodes[a].Y - mesh.Nodes[b].Y, 2);
+                neighbours[element].Add((other, length));
+                neighbours[other].Add((element, length));
+            }
+
+            var patchOf = new List<int>[ElementsNo];
+            var patches = new List<List<int>>();
+            var next = new PriorityQueue<int, (int, int)>(); // those with the fewest free neighbours first
+            int Free(int i) => neighbours[i].Count(n => patchOf[n.Element] == null);
+            for (int i = 0; i < ElementsNo; i++) if (yields[MaterialOf(i)]) next.Enqueue(i, (Free(i), i));
+            while (next.TryDequeue(out int i, out var priority))
+            {
+                if (patchOf[i] != null) continue;
+                int free = Free(i);
+                if (free != priority.Item1) { next.Enqueue(i, (free, i)); continue; }
+                if (free == 0)
+                {
+                    var smallest = neighbours[i].Select(n => patchOf[n.Element]).MinBy(p => p.Count);
+                    if (smallest == null) patches.Add(smallest = new List<int>());
+                    smallest.Add(i);
+                    patchOf[i] = smallest;
+                    continue;
+                }
+                int j = neighbours[i].Where(n => patchOf[n.Element] == null).MaxBy(n => n.Length).Element;
+                patches.Add(patchOf[i] = patchOf[j] = new List<int> { i, j });
+                foreach (var (n, _) in neighbours[i].Concat(neighbours[j]))
+                    if (patchOf[n] == null) next.Enqueue(n, (Free(n), n));
+            }
+            return patches.Select(p => p.ToArray()).ToList();
+        }
+
+        // Brings the body from the state it is in to the end of a step in which everything changes evenly.
+        private sealed class YieldSolver
+        {
+            private readonly List<Part> parts;
+            private readonly List<YieldingPart> yielding;
+            private readonly bool[] free;
+            private readonly Func<List<Part>, double[], Func<double[], double[], double[]>> factor;
+            private readonly double[] none;
+            private Func<double[], double[], double[]> lead; // the last matrix with yielding in it
+
+            public double[] Displacements { get; private set; }
+
+            private double[] support; // supports as they are moved now
+            private double largest; // forces at work so far; also what is left after unloading is as exact as they were
+
+            public YieldSolver(List<Part> parts, bool[] free, Func<List<Part>, double[], Func<double[], double[], double[]>> factor)
+            {
+                (this.parts, this.free, this.factor) = (parts, free, factor);
+                yielding = parts.OfType<YieldingPart>().ToList();
+                none = new double[free.Length];
+                Displacements = new double[free.Length];
+                support = new double[free.Length];
+            }
+
+            /// <returns>The share of the step that the body can bear, 1 = all of it.</returns>
+            /// <param name="right">Nodal forces at the end of the step, less those of the elastic parts for their past.</param>
+            /// <param name="scale">What the stiffness of each part is multiplied by in this step.</param>
+            /// <param name="longest">Largest share of the step to take at once when something yields.</param>
+            public double Advance(double[] right, double[] moves, double[] scale, Func<double[], double[], double[]> elastic, double longest)
+            {
+                const double exactly = 1 / 500.0; // how well the load at failure is found
+                Run(p => p.Try(Displacements, 0));
+                double[] start = Multiply(Displacements, scale, false), before = (double[])support.Clone();
+                foreach (var p in yielding) Add(start, p, p.Forces, -1);
+                double done = 0, step = 1, tooMuch = double.PositiveInfinity;
+                double[] last = null; // where the body was one step earlier
+                double lastStep = 0;
+                while (done < 1)
+                {
+                    double target = 1 - done - step < 1e-9 ? 1 : done + step;
+                    double[] u = Solve(start.Zip(right, (a, b) => a + target * (b - a)).ToArray(),
+                        before.Zip(moves, (a, b) => a + target * (b - a)).ToArray(), scale, elastic, target,
+                        last == null ? Displacements : Displacements.Zip(last, (a, b) => a + (a - b) * (target - done) / lastStep).ToArray());
+                    if (u != null && target - done > longest * (1 + 1e-9) && yielding.Any(p => p.Yields))
+                    {
+                        step = longest; // the path matters: go slower
+                        continue;
+                    }
+                    if (u == null)
+                    {
+                        if (target - done <= exactly) break;
+                        tooMuch = target;
+                        step = Math.Min(step / 2, longest);
+                        continue;
+                    }
+                    // the next step probably goes on in the same direction
+                    (last, lastStep) = yielding.Any(p => p.Yields) ? (Displacements, target - done) : (null, 0);
+                    Displacements = u;
+                    foreach (var point in yielding.SelectMany(p => p.Points)) point.Next.CopyTo(point.Plastic, 0);
+                    done = target;
+                    if (done >= tooMuch) tooMuch = double.PositiveInfinity;
+                    step = Math.Min(step * 1.5, 1 - done);
+                    if (yielding.Any(p => p.Yields)) step = Math.Min(step, longest);
+                    // what was too much from further away may work from here
+                    if (done + step >= tooMuch) step = tooMuch - done <= 2 * exactly ? tooMuch - done : (tooMuch - done) / 2;
+                }
+                Run(p => p.Try(Displacements, done)); // the stresses of the state that was reached
+                support = before.Zip(moves, (a, b) => a + done * (b - a)).ToArray();
+                foreach (var point in yielding.SelectMany(p => p.Points)) point.FreeBefore += done * (point.Free - point.FreeBefore);
+                return done;
+            }
+
+            private void Run(Action<YieldingPart> action) => System.Threading.Tasks.Parallel.ForEach(yielding, action);
+
+            // Null if no balance is found.
+            private double[] Solve(double[] right, double[] moves, double[] scale, Func<double[], double[], double[]> elastic, double share, double[] guess)
+            {
+                var u = (double[])guess.Clone();
+                var jump = new double[u.Length];
+                bool moved = false;
+                for (int i = 0; i < u.Length; i++)
+                    if (!free[i]) moved |= (jump[i] = moves[i] - u[i]) != 0;
+                Run(p => p.Try(u, share));
+                var (rest, size) = Unbalance(u, right, scale);
+                double last = double.PositiveInfinity, least = last;
+                for (int i = 0; i < 25; i++)
+                {
+                    if (!moved && last <= 1e-8 * size) break;
+                    if (moved)
+                    {
+                        var push = Multiply(jump, scale, true);
+                        for (int k = 0; k < rest.Length; k++) rest[k] = free[k] ? rest[k] - push[k] : 0;
+                    }
+                    double[] change = Correction(rest, scale, elastic);
+                    if (change == null) return null;
+                    if (moved)
+                        for (int k = 0; k < jump.Length; k++) change[k] += jump[k];
+
+                    // a full step, or less if that leads away from the balance
+                    double[] best = null, bestRest = null;
+                    double bestNorm = double.PositiveInfinity, bestSize = 0, part = 1;
+                    for (int cut = 0; cut < (moved || i == 0 ? 1 : 4); cut++, part /= 2)
+                    {
+                        double p = part;
+                        var next = u.Zip(change, (a, b) => a + p * b).ToArray();
+                        Run(y => y.Try(next, share));
+                        var (r, s) = Unbalance(next, right, scale);
+                        double norm = Norm(r);
+                        if (norm < bestNorm) (best, bestRest, bestNorm, bestSize) = (next, r, norm, s);
+                        if (norm < last) break;
+                    }
+                    if (best == null || bestNorm > 1.5 * least) return null;
+                    least = Math.Min(least, bestNorm);
+                    moved = false;
+                    (u, rest, size, last) = (best, bestRest, bestSize, bestNorm);
+                    if (part < 1) Run(p => p.Try(u, share)); // the parts hold what was tried last
+                }
+                if (!(last <= 1e-8 * size)) return null;
+                largest = size;
+                return u;
+            }
+
+            // Forces that are not balanced yet, and the size of those at work in the elements to compare with.
+            private (double[] Open, double Size) Unbalance(double[] u, double[] right, double[] scale)
+            {
+                var rest = Multiply(u, scale, false);
+                double size = Norm(right);
+                for (int i = 0; i < rest.Length; i++) rest[i] = free[i] ? right[i] - rest[i] : 0;
+                double inside = 0;
+                foreach (var p in yielding)
+                {
+                    Add(rest, p, p.Forces, 1);
+                    foreach (var point in p.Points)
+                        for (int c = 0; c < p.Forces.Length; c++)
+                        {
+                            double force = 0;
+                            for (int i = 0; i < 4; i++) force += point.B[i * p.Forces.Length + c] * point.Stress[i];
+                            inside += point.Volume * point.Volume * force * force;
+                        }
+                }
+                for (int i = 0; i < rest.Length; i++) if (!free[i]) rest[i] = 0;
+                return (rest, Math.Max(Math.Max(size, Math.Sqrt(inside)), largest));
+            }
+
+            private static void Add(double[] all, Part p, double[] own, double sign)
+            {
+                for (int c = 0; c < own.Length; c++) all[p.Nodes[c / 2] * 2 + c % 2] += sign * own[c];
+            }
+
+            // Stiffness, as it is now or elastic, times displacements.
+            private double[] Multiply(double[] x, double[] scale, bool now)
+            {
+                var y = new double[x.Length];
+                Span<double> own = stackalloc double[32];
+                for (int k = 0; k < parts.Count; k++)
+                {
+                    var p = parts[k];
+                    var matrix = now && p is YieldingPart { Yields: true } yields ? yields.Tangent : p.Stiffness;
+                    int[] nodes = p.Nodes;
+                    int n = nodes.Length * 2;
+                    for (int c = 0; c < nodes.Length; c++) (own[2 * c], own[2 * c + 1]) = (x[nodes[c] * 2], x[nodes[c] * 2 + 1]);
+                    for (int r = 0; r < n; r++)
+                    {
+                        double sum = 0;
+                        for (int c = 0; c < n; c++) sum += matrix[r * n + c] * own[c];
+                        y[nodes[r / 2] * 2 + r % 2] += scale[k] * sum;
+                    }
+                }
+                return y;
+            }
+
+            // Solves the unsymmetric system of the present stiffness (GMRES), led by a symmetric matrix that may be from an earlier try.
+            private double[] Correction(double[] rest, double[] scale, Func<double[], double[], double[]> elastic)
+            {
+                bool yields = yielding.Any(p => p.Yields);
+                double[] x = null;
+                if (!yields || lead != null) x = Gmres(rest, scale, yields ? lead : elastic, 15);
+                if (x != null) return x;
+                lead = factor(parts.Select(p => p is YieldingPart { Yields: true } own ? new Part(p.Nodes, p.Material, own.Symmetric, null) : p).ToList(), scale);
+                return Gmres(rest, scale, lead, 80);
+            }
+
+            private double[] Gmres(double[] rest, double[] scale, Func<double[], double[], double[]> lead, int most)
+            {
+                double size = Norm(rest);
+                if (size == 0) return new double[rest.Length];
+                var basis = new List<double[]> { rest.Select(r => r / size).ToArray() };
+                var led = new List<double[]>();
+                var h = new double[most + 1, most];
+                double[] cos = new double[most], sin = new double[most], g = new double[most + 1];
+                g[0] = size;
+                for (int k = 0; k < most; k++)
+                {
+                    var z = lead(basis[k], none);
+                    led.Add(z);
+                    var w = Multiply(z, scale, true);
+                    for (int i = 0; i < w.Length; i++) if (!free[i]) w[i] = 0;
+                    for (int j = 0; j <= k; j++)
+                    {
+                        double[] b = basis[j];
+                        double dot = 0;
+                        for (int i = 0; i < w.Length; i++) dot += w[i] * b[i];
+                        h[j, k] = dot;
+                        for (int i = 0; i < w.Length; i++) w[i] -= dot * b[i];
+                    }
+                    double length = Norm(w);
+                    if (!double.IsFinite(length)) return null;
+                    for (int j = 0; j < k; j++) (h[j, k], h[j + 1, k]) = (cos[j] * h[j, k] + sin[j] * h[j + 1, k], cos[j] * h[j + 1, k] - sin[j] * h[j, k]);
+                    double r = Math.Sqrt(h[k, k] * h[k, k] + length * length);
+                    if (r == 0) return null;
+                    (cos[k], sin[k]) = (h[k, k] / r, length / r);
+                    h[k, k] = r;
+                    (g[k], g[k + 1]) = (cos[k] * g[k], -sin[k] * g[k]);
+                    if (Math.Abs(g[k + 1]) <= 1e-4 * size || length == 0)
+                    {
+                        var x = new double[rest.Length];
+                        for (int j = k; j >= 0; j--)
+                        {
+                            for (int i = j + 1; i <= k; i++) g[j] -= h[j, i] * g[i];
+                            g[j] /= h[j, j];
+                            for (int i = 0; i < x.Length; i++) x[i] += g[j] * led[j][i];
+                        }
+                        return x;
+                    }
+                    basis.Add(w.Select(v => v / length).ToArray());
+                }
+                return null;
+            }
+
+            private static double Norm(double[] v)
+            {
+                double sum = 0;
+                foreach (double x in v) sum += x * x;
+                return Math.Sqrt(sum);
+            }
+        }
+    }
+}
