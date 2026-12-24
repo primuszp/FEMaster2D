@@ -9,7 +9,7 @@ A 2D finite element editor, solver and visualization tool based on constant-stra
 FEMaster 2D is a modernized implementation of the classical finite element method for 2D static analysis. It features:
 
 - **Drawing and Meshing**: Outlines with holes, automatic Delaunay mesh generation
-- **Direct Solver**: Sparse Cholesky factorization with nested dissection ordering
+- **Direct Solver**: Parallel multifrontal factorization with nested dissection ordering
 - **Triangle Element Analysis**: Three-node (constant strain) or six-node (linear strain) triangles
 - **Interactive Visualization**: Real-time mesh visualization with deformed shape overlays
 - **Post-Processing**: Stress and strain contour plotting with customizable legends
@@ -25,7 +25,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Generate the mesh from the outlines; it follows when an outline point is moved
   - Any outline can have its own material and element size: bushings, glued joints, reinforcement, bodies side by side
   - Bond between layers and around shapes, from full to free sliding, or contact with friction that can open
-  - Pavements of any number of layers from a table of thickness, modulus and bond, with a mesh that suits them
+  - Pavements of any number of layers from a table of thickness, modulus and bond or friction, with a mesh that suits them
   - Elements that grow away from the loads
   - Horizontal layers with their own material and element size; the mesh follows their borders
   - Move or delete nodes, edit supports, loads and material, with undo and redo
@@ -200,7 +200,7 @@ A material cannot both relax and yield, a second wheel needs elastic materials, 
 
 **Example, CBR test:** `Samples/cbr.fem` pushes a steel piston (diameter 50 mm) at 1.27 mm/min into five layers of soil with different friction angles, in a steel
 mould (inside 150 x 120 mm), under a surcharge of 4.5 kg; the friction between mould and soil is 0.35. The movement is a moved support that follows a time curve; *Results > Show Report* lists its force over time.
-The CBR is that force divided by 13.2 kN at 2.5 mm and by 20 kN at 5 mm. The soil data are assumed, not measured. The run takes about 30 seconds.
+The CBR is that force divided by 13.2 kN at 2.5 mm and by 20 kN at 5 mm. The soil data are assumed, not measured. The run takes about 10 seconds.
 
 ![Force on the piston](assets/cbr-curve.svg)
 
@@ -231,7 +231,7 @@ If the results of all moments take more than about 1 GB, only those at the corne
 ![Time curves](assets/time-curves.png)
 ![Result over time](assets/time-history.png)
 
-**Pavements:** *File, Pavement...* opens a table of layers: thickness, Young's modulus, Poisson's ratio and the bond to the layer above. One layer is a
+**Pavements:** *File, Pavement...* opens a table of layers: thickness, Young's modulus, Poisson's ratio and the bond to the layer above, or a friction coefficient instead. One layer is a
 half-space, and there is no upper limit; 20 thin layers take about two seconds. The lowest layer always goes on to infinity. The size of the model, the infinite
 edges, the pressure and the mesh follow from the table, so only **Run** is left. If the model is a pavement already, the same command opens its
 layers to change them; curves, temperatures, relaxation and fatigue constants stay. For the life of the pavement give the number of asphalt layers:

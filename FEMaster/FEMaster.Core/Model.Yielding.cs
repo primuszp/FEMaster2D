@@ -339,10 +339,9 @@ namespace FEMaster.Core
             private readonly List<Part> parts;
             private readonly List<SteppedPart> yielding;
             private readonly bool[] free;
-            private readonly Func<List<Part>, double[], Func<double[], double[], double[]>> factor;
+            private readonly SparseSolver system;
             private readonly double[] none;
             private readonly bool hasContact;
-            private Func<double[], double[], double[]> lead; // the last matrix with yielding in it
 
             public double[] Displacements { get; private set; }
 
@@ -350,9 +349,9 @@ namespace FEMaster.Core
             private bool jumped; // the last failure was only a jump, so try that first from now on
             private double largest; // forces at work so far; also what is left after unloading is as exact as they were
 
-            public YieldSolver(List<Part> parts, bool[] free, Func<List<Part>, double[], Func<double[], double[], double[]>> factor)
+            public YieldSolver(List<Part> parts, bool[] free, SparseSolver system)
             {
-                (this.parts, this.free, this.factor) = (parts, free, factor);
+                (this.parts, this.free, this.system) = (parts, free, system);
                 yielding = parts.OfType<SteppedPart>().ToList();
                 hasContact = parts.Any(p => p is ContactPart);
                 none = new double[free.Length];
@@ -551,18 +550,19 @@ namespace FEMaster.Core
                 return y;
             }
 
-            // Solves the unsymmetric system of the present stiffness (GMRES), led by a symmetric matrix that may be from an earlier try.
+            // Solves the system of the present stiffness. Its rows are not exchanged, so the solution is refined if it needs to be.
             private double[] Correction(double[] rest, double[] scale, Func<double[], double[], double[]> elastic)
             {
-                bool yields = yielding.Any(p => p.Yields);
-                double[] x = null;
-                if (!yields || lead != null) x = Gmres(rest, scale, yields ? lead : elastic, 15);
+                if (!yielding.Any(p => p.Yields)) return Gmres(rest, scale, r => elastic(r, none), 15);
+                var lead = system.Factor(parts.Select(p => p is SteppedPart { Yields: true } own ? own.Tangent : p.Stiffness).ToList(), scale, false);
+                var x = lead == null ? null : Gmres(rest, scale, lead, 10);
                 if (x != null) return x;
-                lead = factor(parts.Select(p => p is SteppedPart { Yields: true } own ? new Part(p.Nodes, p.Material, own.Symmetric, null) : p).ToList(), scale);
-                return Gmres(rest, scale, lead, 80);
+                // close to failure a symmetric matrix, which is never singular, leads better than the true one
+                lead = system.Factor(parts.Select(p => p is SteppedPart { Yields: true } own ? own.Symmetric : p.Stiffness).ToList(), scale, true);
+                return lead == null ? null : Gmres(rest, scale, lead, 80);
             }
 
-            private double[] Gmres(double[] rest, double[] scale, Func<double[], double[], double[]> lead, int most)
+            private double[] Gmres(double[] rest, double[] scale, Func<double[], double[]> lead, int most)
             {
                 double size = Norm(rest);
                 if (size == 0) return new double[rest.Length];
@@ -573,7 +573,7 @@ namespace FEMaster.Core
                 g[0] = size;
                 for (int k = 0; k < most; k++)
                 {
-                    var z = lead(basis[k], none);
+                    var z = lead(basis[k]);
                     led.Add(z);
                     var w = Multiply(z, scale, true);
                     for (int i = 0; i < w.Length; i++) if (!free[i]) w[i] = 0;

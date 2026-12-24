@@ -118,6 +118,47 @@ namespace FEMaster.Tests
             return refined;
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SparseSolverSolvesWhatItsPartsAddUpTo(bool symmetric)
+        {
+            // squares of a grid, with one unknown left out and one more that belongs to nothing else
+            const int wide = 40, count = wide * wide + 1;
+            var random = new Random(1);
+            var parts = new List<int[]> { new[] { count - 1 } };
+            var matrices = new List<double[]> { new[] { 3.0 } };
+            for (int i = 0; i < wide * (wide - 1); i++)
+            {
+                if (i % wide == wide - 1) continue;
+                parts.Add(new[] { i, i + 1, i + wide, i + wide + 1 });
+                var m = Enumerable.Range(0, 16).Select(_ => random.NextDouble() - 0.5).ToArray();
+                for (int r = 0; r < 4; r++)
+                {
+                    m[r * 5] = 3;
+                    for (int c = 0; c < r && symmetric; c++) m[r * 4 + c] = m[c * 4 + r];
+                }
+                matrices.Add(m);
+            }
+            var scale = parts.Select(_ => 1 + random.NextDouble()).ToArray();
+            var order = Enumerable.Range(0, count).Where(i => i != 7).OrderBy(_ => random.Next()).ToArray();
+            var right = Enumerable.Range(0, count).Select(_ => random.NextDouble()).ToArray();
+            var system = new SparseSolver(order, parts);
+
+            double[] x = system.Factor(matrices, scale, symmetric)(right);
+
+            var product = new double[count];
+            for (int p = 0; p < parts.Count; p++)
+                for (int r = 0; r < parts[p].Length; r++)
+                    for (int c = 0; c < parts[p].Length; c++)
+                        product[parts[p][r]] += scale[p] * matrices[p][r * parts[p].Length + c] * x[parts[p][c]];
+            Assert.Equal(0, x[7]);
+            foreach (int i in order) Assert.Equal(right[i], product[i], 10);
+
+            matrices[0] = new[] { 0.0 };
+            Assert.Null(system.Factor(matrices, scale, symmetric));
+        }
+
         [Fact]
         public void ExternalPressureOnASolidCylinderIsExact()
         {

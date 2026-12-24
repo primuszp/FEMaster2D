@@ -31,11 +31,11 @@ namespace FEMaster.Form
             var start = present ?? Example;
             Theme.Dialog(this);
             Text = present == null ? "New pavement" : "Pavement";
-            ClientSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(600));
+            ClientSize = new Size(LogicalToDeviceUnits(720), LogicalToDeviceUnits(600));
             MinimumSize = new Size(LogicalToDeviceUnits(560), LogicalToDeviceUnits(460));
             Padding = new Padding(LogicalToDeviceUnits(12));
 
-            foreach (string column in new[] { "Layer", "Thickness", "Young's modulus", "Poisson's ratio", "Bond to the layer above" }) grid.Columns.Add(column, column);
+            foreach (string column in new[] { "Layer", "Thickness", "Young's modulus", "Poisson's ratio", "Bond to the layer above", "Friction (instead of bond)" }) grid.Columns.Add(column, column);
             foreach (DataGridViewColumn c in grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
             grid.Columns[0].ReadOnly = true;
             grid.Columns[0].FillWeight = 60;
@@ -61,6 +61,7 @@ namespace FEMaster.Form
                 AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(3, 8, 3, 0),
                 Text = "The lowest layer goes on to infinity; a single layer is a half-space.\n"
                     + "Bond: \"full\", 0 = slides freely, or the shear stress that moves the layers by one unit of length on each other.\n"
+                    + "Friction: with a coefficient here the layers can also part from each other; leave the bond at \"full\" then.\n"
                     + "Use matching units, for example mm, N and MPa."
             });
             all.Controls.Add(ValueDialog.OkCancel(this, Check));
@@ -70,7 +71,7 @@ namespace FEMaster.Form
 
         private void Insert(int at, double thickness, Material m)
         {
-            grid.Rows.Insert(at, "", Text(thickness), Text(m.YoungModulus), Text(m.PoissonRatio), m.Bond is { } bond ? Text(bond) : Full);
+            grid.Rows.Insert(at, "", Text(thickness), Text(m.YoungModulus), Text(m.PoissonRatio), m.Bond is { } bond ? Text(bond) : Full, m.Friction is { } friction ? Text(friction) : "");
             grid.Rows[at].Tag = m; // keeps what the table does not show
 
             static string Text(double value) => value.ToString("R", CultureInfo.CurrentCulture);
@@ -86,6 +87,7 @@ namespace FEMaster.Form
                 cells[0].Value = i == last ? $"{i + 1} (ground)" : $"{i + 1}";
                 Lock(cells[1], i == last, Infinite);
                 Lock(cells[4], i == 0, None);
+                Lock(cells[5], i == 0, None);
             }
 
             void Lock(DataGridViewCell cell, bool isLocked, string text)
@@ -107,7 +109,7 @@ namespace FEMaster.Form
             added.Tag = source.Tag;
             if (Equals(added.Cells[1].Value, Infinite)) added.Cells[1].Value = radius.Text;
             foreach (int i in new[] { at, at + 1 })
-                if (Equals(grid.Rows[i].Cells[4].Value, None)) grid.Rows[i].Cells[4].Value = Full;
+                if (Equals(grid.Rows[i].Cells[4].Value, None)) (grid.Rows[i].Cells[4].Value, grid.Rows[i].Cells[5].Value) = (Full, "");
             Number();
             grid.CurrentCell = added.Cells[1];
         }
@@ -130,11 +132,11 @@ namespace FEMaster.Form
             bool isValid = true;
             var layers = grid.Rows.Cast<DataGridViewRow>().Select((row, i) =>
             {
-                string bond = row.Cells[4].Value?.ToString().Trim() ?? "";
+                string bond = row.Cells[4].Value?.ToString().Trim() ?? "", friction = row.Cells[5].Value?.ToString().Trim() ?? "";
                 double thickness = i == grid.Rows.Count - 1 ? 0 : Read(row.Cells[1]), modulus = Read(row.Cells[2]), poisson = Read(row.Cells[3]);
                 bool isFull = i == 0 || bond.Length == 0 || bond.Equals(Full, StringComparison.OrdinalIgnoreCase);
                 if (isFull && i > 0) row.Cells[4].Style.ForeColor = Theme.Text;
-                return new PavementLayer(thickness, (Material)row.Tag with { YoungModulus = modulus, PoissonRatio = poisson, Bond = isFull ? null : Read(row.Cells[4]), Friction = isFull ? ((Material)row.Tag).Friction : null });
+                return new PavementLayer(thickness, (Material)row.Tag with { YoungModulus = modulus, PoissonRatio = poisson, Bond = isFull ? null : Read(row.Cells[4]), Friction = i == 0 || friction.Length == 0 ? null : Read(row.Cells[5]) });
             }).ToArray();
             if (!isValid)
             {

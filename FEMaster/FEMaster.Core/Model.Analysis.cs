@@ -189,7 +189,6 @@ namespace FEMaster.Core
         private List<TimeStep> FollowInTime(SolverMesh mesh, Elasticity[] materials,
             List<Part> parts, bool[] free, bool[] isFixed, SortedDictionary<int, Acting> actingOn)
         {
-            var order = mesh.Order();
             var relaxation = Materials.Select(m => m.Relaxation).Append(Array.Empty<PronyTerm>()).ToArray(); // the last one is for the bonds, which stay as they are
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
             var thermal = Materials.Select(m => m.Thermal).Append(default).ToArray();
@@ -238,8 +237,10 @@ namespace FEMaster.Core
                 return parts.Select((p, i) => held[p.Material] + relaxation[p.Material].Sum(t => t.Share * Felt(t, own[i]))).ToArray();
             }
 
+            var system = new SparseSolver(mesh.Order().SelectMany(n => new[] { n * 2, n * 2 + 1 }).Where(i => free[i]).ToArray(),
+                parts.Select(p => p.Nodes.SelectMany(n => new[] { n * 2, n * 2 + 1 }).ToArray()).ToList());
             var yielding = parts.OfType<YieldingPart>().ToList();
-            var solver = parts.Any(p => p is SteppedPart) ? new YieldSolver(parts, free, (p, scale) => Factor(order, p, scale, free)) : null;
+            var solver = parts.Any(p => p is SteppedPart) ? new YieldSolver(parts, free, system) : null;
             foreach (var point in yielding.SelectMany(p => p.Points)) point.FreeBefore = 0;
             var before = new double[free.Length]; // loads at the end of the last step
 
@@ -252,7 +253,7 @@ namespace FEMaster.Core
                     if (changing || solvers.Count >= most) solvers.Clear();
                     var ahead = Enumerable.Range(s, steps.Count - s).Where(k => !solvers.ContainsKey(Key(k))).DistinctBy(Key)
                         .Take(changing ? Environment.ProcessorCount : most - solvers.Count).ToList();
-                    foreach (var (key, ready) in InParallel(ahead, k => (Key(k), Factor(order, parts, Scale(k), free)))) solvers[key] = ready;
+                    foreach (var (key, ready) in InParallel(ahead, k => (Key(k), Factor(system, parts, Scale(k))))) solvers[key] = ready;
                 }
 
                 double[] loads = new double[free.Length], moves = new double[free.Length];
@@ -389,44 +390,9 @@ namespace FEMaster.Core
         }
 
         // Prepares the solution of the system in which the stiffness of each part is multiplied by its scale.
-        private static Func<double[], double[], double[]> Factor(int[] order,
-            List<Part> parts, double[] scale, bool[] free)
+        private static Func<double[], double[], double[]> Factor(SparseSolver system, List<Part> parts, double[] scale)
         {
-            var map = new int[free.Length];
-            Array.Fill(map, -1);
-            int nFree = 0;
-            foreach (int node in order)
-            {
-                if (free[node * 2]) map[node * 2] = nFree++;
-                if (free[node * 2 + 1]) map[node * 2 + 1] = nFree++;
-            }
-
-            // only the upper triangle of each symmetric matrix is stored
-            int size = parts.Sum(p => p.Nodes.Length * (p.Nodes.Length * 2 + 1));
-            var rows = new int[size];
-            var cols = new int[size];
-            var values = new double[size];
-            int count = 0;
-            for (int p = 0; p < parts.Count; p++)
-            {
-                int[] nodes = parts[p].Nodes;
-                double[] stiffness = parts[p].Stiffness;
-                int n = nodes.Length * 2;
-                for (int a = 0; a < n; a++)
-                {
-                    int row = map[nodes[a / 2] * 2 + a % 2];
-                    if (row < 0) continue;
-                    for (int b = 0; b < n; b++)
-                    {
-                        int col = map[nodes[b / 2] * 2 + b % 2];
-                        if (col < row) continue;
-                        rows[count] = row;
-                        cols[count] = col;
-                        values[count++] = scale[p] * stiffness[a * n + b];
-                    }
-                }
-            }
-            var factor = SparseCholesky.Factor(nFree, rows, cols, values, count)
+            var solve = system.Factor(parts.Select(p => p.Stiffness).ToList(), scale, true)
                 ?? throw new InvalidOperationException(
                     "The structure can move freely: add supports, connect the loose parts of the mesh, or give a bond to a part that slides away.");
 
@@ -446,13 +412,8 @@ namespace FEMaster.Core
                         for (int a = 0; a < n; a++) loads[nodes[a / 2] * 2 + a % 2] -= scale[p] * parts[p].Stiffness[a * n + b] * move;
                     }
                 }
-                var f = new double[nFree];
-                for (int i = 0; i < map.Length; i++)
-                    if (map[i] >= 0) f[map[i]] = loads[i];
-                double[] solution = factor.Solve(f);
-                var u = (double[])moves.Clone();
-                for (int i = 0; i < map.Length; i++)
-                    if (map[i] >= 0) u[i] = solution[map[i]];
+                var u = solve(loads);
+                for (int i = 0; i < u.Length; i++) u[i] += moves[i];
                 return u;
             };
         }
