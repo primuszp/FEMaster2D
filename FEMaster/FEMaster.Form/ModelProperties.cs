@@ -103,10 +103,13 @@ namespace FEMaster.Form
         public bool HasOwnMaterial { get => true; set { if (!value) editor.SetRegion(contour, null); } }
 
         [Category("Outline"), DisplayName("Bond"), Description("Shear stress that makes the shape slip by one unit of length on its neighbours, in MPa/mm for example. 0 = slides freely, empty = fully bonded.")]
-        public double? Bond { get => Material.Bond; set => Material = Material with { Bond = value, Friction = value == null ? Material.Friction : null }; }
+        public double? Bond { get => Material.Bond; set => Material = Material with { Bond = value, Friction = value == null ? Material.Friction : null, Gap = value == null ? Material.Gap : 0 }; }
 
         [Category("Outline"), DisplayName("Friction at the edge"), Description("Friction coefficient instead of a bond: the two sides can open, and hold each other only while they are pressed together. 0 = smooth, empty = the sides never open.")]
-        public double? BorderFriction { get => Material.Friction; set => Material = Material with { Friction = value, Bond = value == null ? Material.Bond : null }; }
+        public double? BorderFriction { get => Material.Friction; set => Material = Material with { Friction = value, Bond = value == null ? Material.Bond : null, Gap = value == null ? 0 : Material.Gap }; }
+
+        [Category("Outline"), DisplayName("Gap at the edge"), Description("How much smaller the shape is than drawn, all around: a gap that closes before the sides touch. Below 0 = overlap, for press fits. Of a round part it is counted on the radius, not on the diameter. Needs friction.")]
+        public double Gap { get => Material.Gap; set => Material = Material with { Gap = value }; }
 
         [Category("Outline"), DisplayName("Element size"), Description("Largest element size in the outline; 0 = as in the project.")]
         public double MeshSize { get => Material.MeshSize; set => Material = Material with { MeshSize = value }; }
@@ -154,7 +157,7 @@ namespace FEMaster.Form
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
         public LayerRow[] Layers
         {
-            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, BorderFriction = l.Friction, Density = l.Density,
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, BorderFriction = l.Friction, Gap = l.Gap, Density = l.Density,
                 YieldStress = l.Plasticity.YieldStress, Hardening = l.Plasticity.Hardening, Cohesion = l.Plasticity.Cohesion, Friction = l.Plasticity.Friction, Dilation = l.Plasticity.Dilation, Relaxation = RelaxationRow.From(l.Relaxation),
                 Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
                 C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
@@ -162,6 +165,7 @@ namespace FEMaster.Form
             {
                 Bond = r.Bond,
                 Friction = r.BorderFriction,
+                Gap = r.Gap,
                 Density = r.Density,
                 Plasticity = new Plasticity(r.YieldStress, r.Hardening, r.Cohesion, r.Friction, r.Dilation),
                 Relaxation = RelaxationRow.ToTerms(r.Relaxation),
@@ -257,6 +261,9 @@ namespace FEMaster.Form
         [DisplayName("Friction at the top"), Description("Friction coefficient instead of a bond: the two sides can open, and hold each other only while they are pressed together. 0 = smooth, empty = the sides never open.")]
         public double? BorderFriction { get; set; }
 
+        [DisplayName("Gap at the top"), Description("How much lower the layer begins than drawn: a gap that closes before the sides touch. Below 0 = overlap. Needs friction.")]
+        public double Gap { get; set; }
+
         [Description("Viscoelastic material: shares of Young's modulus that fade away with time. Empty = elastic.")]
         public RelaxationRow[] Relaxation { get; set; } = Array.Empty<RelaxationRow>();
 
@@ -346,33 +353,43 @@ namespace FEMaster.Form
         [Category("Support"), DisplayName("Fixed in X (r)")]
         public bool? FixX
         {
-            get => Common(i => IsFixed(i, s => s.RestraintX));
+            get => IsFixed(s => s.RestraintX);
             set { if (value is { } v) editor.Apply(m => m.SetSupport(tool.Selection, v, null)); }
         }
 
         [Category("Support"), DisplayName("Fixed in Y (z)")]
         public bool? FixY
         {
-            get => Common(i => IsFixed(i, s => s.RestraintY));
+            get => IsFixed(s => s.RestraintY);
             set { if (value is { } v) editor.Apply(m => m.SetSupport(tool.Selection, null, v)); }
         }
 
         [Category("Load (per node)"), DisplayName("Fx (Fr)")]
         public double? Fx
         {
-            get => Common(i => Model.PointLoads.Where(l => l.NodeNo == i + 1).Sum(l => l.Fx));
+            get => Load(l => l.Fx);
             set { if (value is { } v) editor.Apply(m => m.SetLoad(tool.Selection, Finite(v), null)); }
         }
 
         [Category("Load (per node)"), DisplayName("Fy (Fz)")]
         public double? Fy
         {
-            get => Common(i => Model.PointLoads.Where(l => l.NodeNo == i + 1).Sum(l => l.Fy));
+            get => Load(l => l.Fy);
             set { if (value is { } v) editor.Apply(m => m.SetLoad(tool.Selection, null, Finite(v))); }
         }
 
-        private bool IsFixed(int node, Func<Support, int> restraint)
-            => Model.Supports.Any(s => s.NodeNo == node + 1 && restraint(s) == 1);
+        // Tables by node, because every node of a large mesh may be selected.
+        private bool? IsFixed(Func<Support, int> restraint)
+        {
+            var nodes = Model.Supports.Where(s => restraint(s) == 1).Select(s => s.NodeNo).ToHashSet();
+            return Common(i => nodes.Contains(i + 1));
+        }
+
+        private double? Load(Func<PointLoad, double> component)
+        {
+            var loads = Model.PointLoads.ToLookup(l => l.NodeNo, component);
+            return Common(i => loads[i + 1].Sum());
+        }
 
         private static double Finite(double value)
             => double.IsFinite(value) ? value : throw new ArgumentException("The value must be a finite number.");

@@ -26,6 +26,12 @@ namespace FEMaster.Core
         /// 0 = smooth, null = no such contact.
         /// </summary>
         public double? Friction { get; init; }
+
+        /// <summary>
+        /// How much smaller the layer or outline is than drawn, across the same border: a gap that must close before the sides touch.
+        /// Below 0 it is larger, so the sides press on each other from the start. Only with <see cref="Friction"/>; an outline has it all around.
+        /// </summary>
+        public double Gap { get; init; }
     }
 
     /// <summary>

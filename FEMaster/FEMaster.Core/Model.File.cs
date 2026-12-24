@@ -164,10 +164,10 @@ namespace FEMaster.Core
                 else if (parts.Length is 7 or 8 or 10 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
                     layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
-                else if (parts.Length == 3 && parts[0] is "bond" or "friction" or "density")
+                else if (parts.Length == 3 && parts[0] is "bond" or "friction" or "gap" or "density")
                 {
                     double value = Number(parts[2]);
-                    details.Add((Count(parts[1]), m => parts[0] switch { "bond" => m with { Bond = value }, "friction" => m with { Friction = value }, _ => m with { Density = value } }));
+                    details.Add((Count(parts[1]), m => parts[0] switch { "bond" => m with { Bond = value }, "friction" => m with { Friction = value }, "gap" => m with { Gap = value }, _ => m with { Density = value } }));
                 }
                 else if (parts.Length == 7 && parts[0] == "yield")
                 {
@@ -239,6 +239,7 @@ namespace FEMaster.Core
             {
                 if (m.Bond != null) Line($"{Directive}bond {material} {m.Bond:R}");
                 if (m.Friction != null) Line($"{Directive}friction {material} {m.Friction:R}");
+                if (m.Gap != 0) Line($"{Directive}gap {material} {m.Gap:R}");
                 if (m.Density != 0) Line($"{Directive}density {material} {m.Density:R}");
                 if (m.Plasticity is var p && p != default) Line($"{Directive}yield {material} {p.YieldStress:R} {p.Hardening:R} {p.Cohesion:R} {p.Friction:R} {p.Dilation:R}");
                 material++;

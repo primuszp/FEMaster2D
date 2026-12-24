@@ -136,7 +136,9 @@ namespace FEMaster.Form
                 double thickness = i == grid.Rows.Count - 1 ? 0 : Read(row.Cells[1]), modulus = Read(row.Cells[2]), poisson = Read(row.Cells[3]);
                 bool isFull = i == 0 || bond.Length == 0 || bond.Equals(Full, StringComparison.OrdinalIgnoreCase);
                 if (isFull && i > 0) row.Cells[4].Style.ForeColor = Theme.Text;
-                return new PavementLayer(thickness, (Material)row.Tag with { YoungModulus = modulus, PoissonRatio = poisson, Bond = isFull ? null : Read(row.Cells[4]), Friction = i == 0 || friction.Length == 0 ? null : Read(row.Cells[5]) });
+                var material = (Material)row.Tag;
+                bool opens = i > 0 && friction.Length > 0;
+                return new PavementLayer(thickness, material with { YoungModulus = modulus, PoissonRatio = poisson, Bond = isFull ? null : Read(row.Cells[4]), Friction = opens ? Read(row.Cells[5]) : null, Gap = opens ? material.Gap : 0 });
             }).ToArray();
             if (!isValid)
             {

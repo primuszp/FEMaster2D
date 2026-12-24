@@ -342,6 +342,9 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("A friction coefficient cannot be negative; leave it empty if the materials cannot open or slide.");
             if (l.Bond != null && l.Friction != null)
                 throw new InvalidOperationException("A border has either a bond or friction, not both: leave one of them empty.");
+            if (!double.IsFinite(l.Gap)) throw new InvalidOperationException("A gap must be a finite number.");
+            if (l.Gap != 0 && l.Friction == null)
+                throw new InvalidOperationException("A gap or overlap needs a border that can open: give the friction coefficient first, 0 = smooth.");
             l.Plasticity.Validate(l, ProblemType);
             var t = l.Thermal;
             if (!(t.Conductivity >= 0 && t.Capacity >= 0 && t.C1 >= 0 && t.C2 >= 0) || !double.IsFinite(t.Conductivity + t.Capacity + t.Expansion + t.C1 + t.C2 + t.Reference))

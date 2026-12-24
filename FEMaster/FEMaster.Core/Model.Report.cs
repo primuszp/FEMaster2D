@@ -18,8 +18,8 @@ namespace FEMaster.Core
             foreach (var r in Regions) sb.AppendLine($"Material in outline {r.Contour + 1}: E = {r.YoungModulus}, nu = {r.PoissonRatio}");
             foreach (var l in Layers.Where(l => l.Bond != null)) sb.AppendLine($"Bond at y = {l.Top}: {l.Bond}");
             foreach (var r in Regions.Where(r => r.Bond != null)) sb.AppendLine($"Bond around outline {r.Contour + 1}: {r.Bond}");
-            foreach (var l in Layers.Where(l => l.Friction != null)) sb.AppendLine($"Friction at y = {l.Top}: {l.Friction}");
-            foreach (var r in Regions.Where(r => r.Friction != null)) sb.AppendLine($"Friction around outline {r.Contour + 1}: {r.Friction}");
+            foreach (var l in Layers.Where(l => l.Friction != null)) sb.AppendLine($"Friction at y = {l.Top}: {l.Friction}{Gap(l)}");
+            foreach (var r in Regions.Where(r => r.Friction != null)) sb.AppendLine($"Friction around outline {r.Contour + 1}: {r.Friction}{Gap(r)}");
             if (Materials.Any(HasBodyForce)) sb.AppendLine($"Gravity: {Gravity} downwards; rotation: {Rotation}; densities: {string.Join(", ", Materials.Select(m => m.Density))}");
             var materials = Materials;
             for (int i = 0; i < materials.Length; i++)
@@ -29,7 +29,7 @@ namespace FEMaster.Core
                 sb.AppendLine(name + (law.YieldStress > 0 ? $" yields at {law.YieldStress}, hardening {law.Hardening}" : $" yields: cohesion {law.Cohesion}, friction angle {law.Friction}, dilation angle {law.Dilation}"));
             }
             if (Failure != null) sb.AppendLine(Failure);
-            if (Split != null) sb.AppendLine($"Largest slip: {Split.Origins.Distinct().Max(SlipAt)}");
+            if (Split != null) sb.AppendLine($"Largest movement between the sides of a border: {Split.Origins.Distinct().Max(SlipAt)}");
             if (QuadraticElements) sb.AppendLine("Six-node elements; stresses and strains are those in the middle of the element");
             if (HasTwoWheels) sb.AppendLine($"Two wheels, {WheelSpacing} apart; x = distance from the first, towards the second; z = across");
             sb.AppendLine("Number of Nodes: " + NodesNo);
@@ -59,6 +59,8 @@ namespace FEMaster.Core
                 sb.AppendLine($"Largest vertical compression at the top of the subgrade: {subgrade.Strain} at x = {subgrade.X}" + Life(SubgradeFatigue, subgrade.Strain));
             if (AllowedRepetitions is { } allowed) sb.AppendLine($"Allowed load repetitions: {allowed:G4}");
             if (AsphaltStrain != null) sb.AppendLine("");
+
+            static string Gap(Material m) => m.Gap > 0 ? $", gap {m.Gap}" : m.Gap < 0 ? $", overlap {-m.Gap}" : "";
 
             static string Life(FatigueLaw law, double strain)
                 => law.IsSet ? $"; N = {law.K1} * strain^-{law.K2} = {law.Repetitions(strain):G4}" : "";

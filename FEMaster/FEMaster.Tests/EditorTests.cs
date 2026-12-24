@@ -26,8 +26,7 @@ namespace FEMaster.Tests
         public EditorTests(ITestOutputHelper output)
         {
             this.output = output;
-            viewport.Zoom = 5; // screen = (5x, 4000 - 5y - ty)
-            viewport.TranslateY = 3300;
+            viewport.Show(100, 60, 5); // screen = (5x, 700 - 5y)
             mesh = new MeshEntity(editor.Model);
             tool = new EditTool(editor, mesh, viewport);
             tool.EditFailed += m => failure = m;
@@ -389,14 +388,34 @@ namespace FEMaster.Tests
         }
 
         [Fact]
+        public void ViewKeepsItsCenterWhenResizedAndZoomsAtAnyModelSize()
+        {
+            viewport.Show(50, 25, 5);
+            viewport.Height -= 150; // the bar with the times of the results appears
+            Assert.Equal(new PointF(500, 325), viewport.WorldToScreen((50, 25)));
+
+            viewport.Show(0.005, 0.005, 60000); // a part of 10 mm in meters
+            var mouse = new Point(120, 90);
+            var under = viewport.ScreenToWorld(mouse);
+            foreach (double factor in new[] { 1.1, 0.9, 0.9 })
+            {
+                double before = viewport.Zoom;
+                viewport.ZoomAt(mouse, factor);
+                Assert.Equal(before * factor, viewport.Zoom, 1e-6);
+                Assert.Equal(under.X, viewport.ScreenToWorld(mouse).X, 1e-12);
+                Assert.Equal(under.Y, viewport.ScreenToWorld(mouse).Y, 1e-12);
+            }
+        }
+
+        [Fact]
         public void ZoomingFarIntoLayersStaysFast()
         {
             var m = CoreTests.Meshed(500, CoreTests.Rect(0, 0, 3000, 3000));
             m.Layers = new[] { new Layer(1500, 100, 0.3, 0) };
             editor.Open(m);
-            viewport.Zoom = 2000; // the closest the wheel gets
-            viewport.TranslateX = 1000 * viewport.Zoom;
-            viewport.TranslateY = (viewport.Height - 1500) * viewport.Zoom - 400;
+            viewport.Show(1000, 1500, 0.2);
+            for (int i = 0; i < 200; i++) viewport.ZoomAt(new Point(500, 400), 1.1);
+            Assert.InRange(viewport.Zoom, 15000, 20000); // the closest the wheel gets
             var watch = Stopwatch.StartNew();
             Paint().Dispose();
             output.WriteLine($"{watch.ElapsedMilliseconds} ms");
@@ -445,8 +464,8 @@ namespace FEMaster.Tests
             m.Analyse();
             editor.Open(m);
             mesh.ShowResult = ResultType.VonMises;
-            viewport.Zoom = 700 / (m.Nodes.Max(n => n.Y) - m.Nodes.Min(n => n.Y));
-            viewport.TranslateY = 800 * viewport.Zoom - 800;
+            double height = m.Nodes.Max(n => n.Y) - m.Nodes.Min(n => n.Y);
+            viewport.Show(500 * height / 700, 400 * height / 700, 700 / height);
 
             Paint().Dispose();
             var watch = Stopwatch.StartNew();
