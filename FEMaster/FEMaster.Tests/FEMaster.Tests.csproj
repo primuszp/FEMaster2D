@@ -18,7 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\FEMaster.Core\FEMaster.Core.csproj" />
     <ProjectReference Include="..\FEMaster.Form\FEMaster.Form.csproj" />
-    <None Include="..\FEMaster.Core\Samples\*.fem" LinkBase="Samples" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\FEMaster.Core\Samples\*.*" LinkBase="Samples" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

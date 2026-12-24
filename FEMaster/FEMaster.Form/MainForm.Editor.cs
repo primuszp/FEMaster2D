@@ -224,6 +224,8 @@ namespace FEMaster.Form
             // The keys of these two work in the viewport only, so they stay usable in the property panel.
             edit.DropDownItems.Add(new ToolStripMenuItem("&Delete Selection", null, (s, e) => editTool.DeleteSelection()) { ShortcutKeyDisplayString = "Del" });
             edit.DropDownItems.Add(new ToolStripMenuItem("Select &All Nodes", null, (s, e) => editTool.SelectAll()) { ShortcutKeyDisplayString = "Ctrl+A" });
+            edit.DropDownItems.Add(new ToolStripSeparator());
+            edit.DropDownItems.Add(new ToolStripMenuItem("&Fit Material to Tests...", null, (s, e) => FitMaterial()) { ToolTipText = "Stiffness over time and temperature, strength and viscosity from measured tables" });
             menuStrip.Items.Insert(1, edit);
 
             analyseMenu.DropDownItems.Insert(0, meshItem = Command("&Generate Mesh", (s, e) => GenerateMesh(), Keys.Control | Keys.G));
@@ -366,6 +368,17 @@ namespace FEMaster.Form
         }
 
         /// <summary>Returns the names of the curves, or null if the user cancelled.</summary>
+        private void FitMaterial()
+        {
+            using (var dialog = new FitDialog(model))
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    editTool.Try(() => editor.Apply(m =>
+                    {
+                        m.SetMaterial(dialog.MaterialIndex, dialog.Fit.Material);
+                        m.ValidateMaterial();
+                    }));
+        }
+
         private string[] EditCurves(bool addOne)
         {
             if (CurvesDialog.Ask(this, model.Curves, addOne) is not { } curves) return null;

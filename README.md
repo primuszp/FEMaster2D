@@ -38,6 +38,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - A second equal wheel beside the first one on layered ground, by adding up the axisymmetric solution
   - Viscoelastic materials (generalized Maxwell model, Prony series) for the project and for each layer, in every problem type:
     creep under load and recovery after it, with a slider for the time
+  - Material values from laboratory tables: stiffness over frequency and temperature, strength tests and repeated loads
   - Temperature: steady or transient heat conduction, thermal expansion, and faster relaxation of warm viscoelastic material
   - Time curves: every load and edge temperature can follow its own curve, once or repeated, in every problem type
   - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
@@ -216,6 +217,30 @@ What these models leave out, so that results are not trusted too far:
 - Poisson's ratio stays the same while the material creeps
 - in axisymmetric models and in plane stress the Drucker-Prager cone is fitted to compression. It gives too much strength when the body is pulled apart sideways, and from a friction
   angle of about 37 degrees on it has no limit for plane stress with equal pressure from both sides
+
+**Material values from tests:** *Edit > Fit Material to Tests...* computes them from a measured table, pasted from a spreadsheet, read from a file or typed in, and shows
+measured and computed values in one chart. OK gives them to the project, a layer or an outline; Undo takes them back.
+
+| Tests | Columns | Gives |
+|---|---|---|
+| Stiffness over frequency | temperature, frequency, modulus, phase angle (may be empty) | Young's modulus, *Relaxation* terms (about one for each power of ten in time), WLF constants |
+| Strength | confinement, largest axial stress, strain rate | cohesion and friction angle, or the yield stress if the material has one; viscosity |
+| Repeated load | confinement, peak axial stress, permanent strain per cycle | the same, from pulses of the given shape and duration |
+
+The axial stress contains the confinement. A value that the tests cannot tell stays as it is: the friction angle needs several confinements, the viscosity several strain rates, and
+one stress of a repeated load tells only the viscosity. Use the units of the model. The same tests suit polymers, asphalt, soils or metals.
+Please keep in mind:
+- the fit covers the times and temperatures that were tested, not more. Below the reference temperature minus C2 there is no WLF shift; C2 is kept large enough for 50 degrees below the coldest test
+- the stress above the strength grows in proportion to the strain rate, but in most materials it grows more slowly. Fit the rates that matter, not many powers of ten
+- a repeated load leaves more strain in the first cycles than later. The model has no such hardening, so use the straight part of the curve and expect too little strain before it
+- the dilation angle becomes 0, because these tests do not measure it
+
+Two published tables are behind the button **Example**. An asphalt mixture at 5 temperatures and 6 frequencies (table D.1 of [report 9-558-1](https://static.tti.tamu.edu/tti.tamu.edu/documents/9-558-1.pdf),
+Texas Transportation Institute) is met within 9 % on average. The strength of another one under six confinements ([Huang et al. 2019](https://doi.org/10.3390/app9071489), table 3)
+is met within 2 %; cohesion 0.48 MPa and friction angle 29.6 degrees compare with 0.475 MPa and 31.0 degrees in the paper.
+For repeated loads no complete published table was found, so that part is checked against the solver only.
+
+![Measured and fitted stiffness of asphalt](assets/material-fit.png)
 
 **Example, CBR test:** `Samples/cbr.fem` pushes a steel piston (diameter 50 mm) at 1.27 mm/min into five layers of soil with different friction angles, in a steel
 mould (inside 150 x 120 mm), under a surcharge of 4.5 kg; the friction between mould and soil is 0.35. The movement is a moved support that follows a time curve; *Results > Show Report* lists its force over time.

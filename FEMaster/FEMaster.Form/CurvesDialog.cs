@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using FEMaster.Core;
@@ -110,9 +109,10 @@ namespace FEMaster.Form
             ShowCurve();
         }
 
-        private static TableLayoutPanel Column(Control main, Control below)
+        internal static TableLayoutPanel Column(Control main, Control below)
         {
             var column = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            column.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             column.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             column.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             column.Controls.Add(main);
@@ -175,18 +175,7 @@ namespace FEMaster.Form
         // Measured values: a time and a factor in each row
         private void LoadFile()
         {
-            using (var dialog = new OpenFileDialog { Filter = "Tables (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*" })
-            {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                try
-                {
-                    Paste(File.ReadAllText(dialog.FileName));
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            }
+            if (ValueDialog.AskTableFile(this) is { } text) Paste(text);
         }
 
         private void ShowCurve()
@@ -268,16 +257,15 @@ namespace FEMaster.Form
 
         private void Paste(string text)
         {
-            var rows = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(l.IndexOfAny(new[] { '\t', ';' }) < 0 ? new[] { ',' } : new[] { '\t', ';' }))
-                .Where(c => c.Length >= 2 && ValueDialog.Parse(c[0]) != null && ValueDialog.Parse(c[1]) != null).ToList(); // leaves out headings
-            if (rows.Count == 0 || list.SelectedIndex < 0)
+            var rows = ValueDialog.ReadTable(text, 2);
+            if (rows.Length == 0 || list.SelectedIndex < 0)
             {
                 System.Media.SystemSounds.Beep.Play();
                 return;
             }
             isShowing = true;
             grid.Rows.Clear();
-            foreach (var row in rows) grid.Rows.Add(row[0].Trim(), row[1].Trim());
+            foreach (var row in rows) grid.Rows.Add(row[0], row[1]);
             isShowing = false;
             ReadCurve();
         }
