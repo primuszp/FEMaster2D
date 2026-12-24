@@ -56,6 +56,7 @@ namespace FEMaster.Core
             double warmest = heated.SelectMany(c => (c.Curve > 0 ? Curves[c.Curve - 1] : Always).Points
                 .Select(p => InitialTemperature + (c.X - InitialTemperature) * p.Factor)).Append(InitialTemperature).Max();
             double fastest = relaxation.SelectMany((terms, m) => terms.Select(t => t.Time * thermal[m].Shift(warmest)))
+                .Concat(Materials.Where(m => m.Plasticity.Viscosity > 0).Select(m => m.Plasticity.Viscosity / m.YoungModulus * m.Thermal.Shift(warmest)))
                 .DefaultIfEmpty(IsHeatingUp ? 0 : double.PositiveInfinity).Min();
 
             const int equal = 5; // steps before the length doubles

@@ -17,18 +17,19 @@ namespace FEMaster.Form
         private const string FileFilter = "FEM Files (*.fem)|*.fem|All Files|*.*";
 
         private EditTool editTool;
-        private PropertyGrid propertyGrid;
+        private PropertyPanel properties;
         private ToolStripDropDownButton resultButton;
         private ToolStripButton[] modeButtons;
         private ToolStrip toolBar;
         private readonly List<(ToolStripItem Item, Func<int, Bitmap> Draw)> icons = new List<(ToolStripItem, Func<int, Bitmap>)>();
         private ListBox conditionList;
+        private Label conditionLabel;
         private Panel timeBar;
         private TrackBar timeSlider;
         private Label timeLabel;
         private Chart history, sectionChart;
         private Panel sectionBar;
-        private ToolStripItem undoItem, redoItem, meshItem;
+        private ToolStripItem undoItem, redoItem, meshItem, undoButton, redoButton, meshButton, runButton;
         private string fileName;
         private bool isAnalysing;
 
@@ -55,13 +56,13 @@ namespace FEMaster.Form
             BuildToolbar();
             ScaleBars();
 
-            propertyGrid = new PropertyGrid { Dock = DockStyle.Fill, ToolbarVisible = false, PropertySort = PropertySort.Categorized };
-            Theme.Apply(propertyGrid);
+            properties = new PropertyPanel { Dock = DockStyle.Fill };
             conditionList = new ListBox
             {
                 Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(170), IntegralHeight = false, BorderStyle = BorderStyle.None,
                 BackColor = Theme.Panel, ForeColor = Theme.Text, AccessibleName = "Supports and loads"
             };
+            Theme.DarkScrollBars(conditionList);
             conditionList.SelectedIndexChanged += (s, e) =>
             {
                 editTool.SelectedCondition = SelectedCondition;
@@ -74,17 +75,19 @@ namespace FEMaster.Form
             };
 
             var side = new Panel { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(290), BackColor = Theme.Bar, Padding = new Padding(1, 0, 0, 0) };
-            side.Controls.Add(propertyGrid);
-            side.Controls.Add(new Label
+            side.Controls.Add(properties);
+            side.Controls.Add(conditionLabel = new Label
             {
-                Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(42), Padding = new Padding(6, 6, 0, 0), ForeColor = Theme.Dim,
-                Text = "SUPPORTS AND LOADS ON OUTLINES\nDouble-click edits, Del removes"
+                Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(42), Padding = new Padding(6, 6, 0, 0), ForeColor = Theme.Dim
             });
             side.Controls.Add(conditionList);
             Controls.Add(side);
             // Docking runs from the last control to the first: bars, then the panel, then the viewport.
             Controls.SetChildIndex(viewport, 0);
             Controls.SetChildIndex(side, 1);
+            var divider = new Splitter { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(4), MinSize = LogicalToDeviceUnits(220), MinExtra = LogicalToDeviceUnits(300), BackColor = Theme.Bar };
+            Controls.Add(divider);
+            Controls.SetChildIndex(divider, 1);
             BuildTimeBar();
             BuildSectionBar();
 
@@ -206,8 +209,14 @@ namespace FEMaster.Form
         {
             fileMenu.DropDownItems.Insert(0, Command("&New", (s, e) => NewFile(), Keys.Control | Keys.N));
             fileMenu.DropDownItems.Insert(1, new ToolStripMenuItem("&Pavement...", null, (s, e) => EditPavement()) { ToolTipText = "A pavement of any number of layers, with its mesh; changes the present one if the model is a pavement" });
-            fileMenu.DropDownItems.Insert(3, Command("&Save", (s, e) => Save(fileName), Keys.Control | Keys.S));
-            fileMenu.DropDownItems.Insert(4, Command("Save Mo&del As...", (s, e) => Save(null), Keys.Control | Keys.Shift | Keys.S));
+            var examples = new ToolStripMenuItem("E&xamples");
+            string folder = Path.Combine(AppContext.BaseDirectory, "Samples");
+            foreach (string path in Directory.Exists(folder) ? Directory.GetFiles(folder, "*.fem") : Array.Empty<string>())
+                examples.DropDownItems.Add(new ToolStripMenuItem(Path.GetFileNameWithoutExtension(path), null, (s, e) => { if (ConfirmDiscard()) OpenFile(path, true); }));
+            examples.Enabled = examples.DropDownItems.Count > 0;
+            fileMenu.DropDownItems.Insert(3, examples);
+            fileMenu.DropDownItems.Insert(4, Command("&Save", (s, e) => Save(fileName), Keys.Control | Keys.S));
+            fileMenu.DropDownItems.Insert(5, Command("Save Mo&del As...", (s, e) => Save(null), Keys.Control | Keys.Shift | Keys.S));
 
             var edit = new ToolStripMenuItem("&Edit");
             edit.DropDownItems.Add(undoItem = Command("&Undo", (s, e) => editor.Undo(), Keys.Control | Keys.Z));
@@ -255,8 +264,8 @@ namespace FEMaster.Form
             Add("New", Icons.New, "New project: problem type and material (Ctrl+N)", NewFile);
             Add("Open", Icons.Open, "Open a model (Ctrl+O)", openMenuItem.PerformClick);
             Add("Save", Icons.Save, "Save the model (Ctrl+S)", () => Save(fileName));
-            Add("Undo", Icons.Undo, "Undo (Ctrl+Z)", editor.Undo);
-            Add("Redo", Icons.Redo, "Redo (Ctrl+Y)", editor.Redo);
+            undoButton = Add("Undo", Icons.Undo, "Undo (Ctrl+Z)", editor.Undo);
+            redoButton = Add("Redo", Icons.Redo, "Redo (Ctrl+Y)", editor.Redo);
             bar.Items.Add(new ToolStripSeparator());
 
             const string hole = " A shape inside another one is a hole, until Material gives it its own material. Shapes may share edges.";
@@ -286,8 +295,8 @@ namespace FEMaster.Form
             bar.Items.AddRange(modeButtons.Skip(4).ToArray());
             bar.Items.Add(new ToolStripSeparator());
 
-            bar.Items.Add(WithIcon(new ToolStripButton("Mesh", null, (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" }, Icons.Mesh));
-            bar.Items.Add(WithIcon(new ToolStripButton("Run", null, (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" }, size => Icons.Symbol(Icons.Run, size, Theme.Support)));
+            bar.Items.Add(meshButton = WithIcon(new ToolStripButton("Mesh", null, (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" }, Icons.Mesh));
+            bar.Items.Add(runButton = WithIcon(new ToolStripButton("Run", null, (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" }, size => Icons.Symbol(Icons.Run, size, Theme.Support)));
             bar.Items.Insert(bar.Items.Count - 2, WithIcon(new ToolStripButton("Curves", null, (s, e) => EditCurves(false)) { ToolTipText = "How loads and temperatures change with time" }, Icons.Curve));
             Add("Fit", Icons.Fit, "Zoom to fit (Ctrl+0)", () => FitToView());
             bar.Items.Add(new ToolStripSeparator());
@@ -297,6 +306,7 @@ namespace FEMaster.Form
                 ToolTipText = "Displayed result", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft,
                 Overflow = ToolStripItemOverflow.Never // a small window hides other buttons first
             };
+            meshButton.Overflow = runButton.Overflow = ToolStripItemOverflow.Never;
             foreach (ResultType type in Enum.GetValues(typeof(ResultType)))
                 resultButton.DropDownItems.Add(new ToolStripMenuItem("", null, OnShowResultClick) { Tag = type });
             bar.Items.Add(resultButton);
@@ -306,8 +316,8 @@ namespace FEMaster.Form
             Controls.Add(bar);
             Controls.SetChildIndex(bar, Controls.GetChildIndex(menuStrip)); // docks right below the menu
 
-            void Add(string text, char symbol, string tip, Action run)
-                => bar.Items.Add(WithIcon(new ToolStripButton(text, null, (s, e) => run()) { ToolTipText = tip }, size => Icons.Symbol(symbol, size)));
+            ToolStripItem Add(string text, char symbol, string tip, Action run)
+                => bar.Items[bar.Items.Add(WithIcon(new ToolStripButton(text, null, (s, e) => run()) { ToolTipText = tip }, size => Icons.Symbol(symbol, size)))];
 
             ToolStripButton ModeButton(EditMode mode, string text, string tip)
                 => WithIcon(new ToolStripButton(text, null, (s, e) => PickTool(mode)) { Tag = mode, ToolTipText = tip }, size => Icons.Mode(mode, size));
@@ -465,7 +475,7 @@ namespace FEMaster.Form
             }
         }
 
-        private void OpenFile(string path)
+        private void OpenFile(string path, bool isExample = false)
         {
             string problem = null;
             Model loaded = null;
@@ -483,7 +493,7 @@ namespace FEMaster.Form
                 MessageBox.Show(problem, "Load Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            fileName = path;
+            fileName = isExample ? null : path; // saving must not change the example
             editTool.SetSection(null);
             editor.Open(loaded);
             FitToView();
@@ -537,10 +547,10 @@ namespace FEMaster.Form
         {
             UpdateHistory();
             bool hasNodes = editTool.Selection.Count > 0;
-            propertyGrid.SelectedObject = hasNodes ? new NodeProperties(editor, editTool)
+            properties.Show(hasNodes ? new NodeProperties(editor, editTool)
                 : editTool.SelectedContour < 0 ? new ModelProperties(editor)
                 : model.Regions.Any(r => r.Contour == editTool.SelectedContour) ? new RegionProperties(editor, editTool.SelectedContour)
-                : (object)new OutlineProperties(editor, editTool.SelectedContour);
+                : (object)new OutlineProperties(editor, editTool.SelectedContour));
 
             if (editTool.Selection.Count == 1 && model.HasResults)
             {
@@ -569,9 +579,11 @@ namespace FEMaster.Form
         {
             undoItem.Enabled = editor.CanUndo;
             redoItem.Enabled = editor.CanRedo;
-            meshItem.Enabled = model.Contours.Length > 0;
+            undoButton.Enabled = editor.CanUndo;
+            redoButton.Enabled = editor.CanRedo;
+            meshButton.Enabled = meshItem.Enabled = model.Contours.Length > 0;
             refineMeshMenuItem.Enabled = model.ElementsNo > 0;
-            analyseMenuItem.Enabled = model.ElementsNo > 0 && !isAnalysing;
+            runButton.Enabled = analyseMenuItem.Enabled = model.ElementsNo > 0 && !isAnalysing;
             showReportMenuItem.Enabled = model.HasResults;
             UpdateTime();
             UpdateNames();
@@ -579,6 +591,7 @@ namespace FEMaster.Form
             conditionList.Items.Clear();
             conditionList.Items.AddRange(model.Conditions.Select(c => (object)Names.Of(c, model)).ToArray());
             if (selected < conditionList.Items.Count) conditionList.SelectedIndex = selected;
+            conditionLabel.Text = "SUPPORTS AND LOADS ON OUTLINES\n" + (model.Conditions.Length > 0 ? "Double-click edits, Del removes" : "None yet: pick one above, then click an edge");
             editTool.SelectedCondition = SelectedCondition;
             Text = $"{(fileName == null ? "Untitled" : Path.GetFileName(fileName))}{(editor.IsDirty ? "*" : "")} - FEMaster 2D";
         }

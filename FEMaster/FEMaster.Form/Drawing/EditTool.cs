@@ -426,6 +426,15 @@ namespace FEMaster.Form.Drawing
             if (editor.Model.ProblemType == ProblemTypes.Axisymmetric) canvas.Add(-1, Enlarged(DrawAxis));
             canvas.Add(1, Enlarged(DrawOutlines));
             canvas.Add(2, Enlarged(DrawConditions));
+            if (editor.Model.Contours.Length == 0 && editor.Model.NodesNo == 0 && points.Count == 0) canvas.Add(1, Enlarged(DrawWelcome));
+        }
+
+        // What to do with an empty drawing.
+        private void DrawWelcome(Graphics g)
+        {
+            string[] lines = { "Draw the body with Polygon, Rectangle or Circle,", "then add supports and loads, and press Mesh and Run.", "File > Pavement... builds a layered road or ground, Open loads a model." };
+            for (int i = 0; i < lines.Length; i++)
+                Glyphs.Label(g, lines[i], new PointF(viewport.Width / UiScale / 2, viewport.Height / UiScale / 2 + (i - 1) * 20), i < 2 ? Theme.Text : Theme.Dim);
         }
 
         private void DrawGrid(Graphics g)

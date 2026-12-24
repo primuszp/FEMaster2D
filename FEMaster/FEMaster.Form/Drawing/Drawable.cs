@@ -12,6 +12,8 @@ namespace FEMaster.Form.Drawing
 
         public virtual void OnMouseMove(MouseEventArgs args) { }
 
+        public virtual void OnMouseLeave() { }
+
         public virtual void OnMouseButtonDown(MouseEventArgs args) { }
 
         public virtual void OnMouseButtonUp(MouseEventArgs args) { }

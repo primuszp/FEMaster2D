@@ -11,7 +11,7 @@ namespace FEMaster.Core
     /// <param name="Reference">Temperature at which the relaxation times are given.</param>
     public readonly record struct Thermal(double Conductivity, double Capacity, double Expansion, double C1, double C2, double Reference)
     {
-        /// <summary>All relaxation times are multiplied by this at a temperature: log10 = -C1 (T - Tref) / (C2 + T - Tref).</summary>
+        /// <summary>Relaxation times and the viscosity of the plastic flow are multiplied by this at a temperature: log10 = -C1 (T - Tref) / (C2 + T - Tref).</summary>
         public double Shift(double temperature)
         {
             if (C1 == 0 || C2 == 0) return 1; // not given, or not yet

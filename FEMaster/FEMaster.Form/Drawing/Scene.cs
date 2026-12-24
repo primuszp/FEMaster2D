@@ -19,6 +19,7 @@ namespace FEMaster.Form.Drawing
             viewport.Resize += (s, e) => Invalidate();
             viewport.MouseUp += (s, e) => drawables.ForEach(d => d.OnMouseButtonUp(e));
             viewport.MouseMove += (s, e) => drawables.ForEach(d => d.OnMouseMove(e));
+            viewport.MouseLeave += (s, e) => drawables.ForEach(d => d.OnMouseLeave());
             viewport.MouseDown += (s, e) => drawables.ForEach(d => d.OnMouseButtonDown(e));
 
             // The crosshair replaces the pointer. A blank cursor, unlike Cursor.Hide, leaves dialogs their pointer.

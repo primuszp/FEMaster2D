@@ -46,7 +46,7 @@ namespace FEMaster.Form
 
             var fields = ValueDialog.NewTable();
             fields.Dock = DockStyle.Top;
-            type = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Problem type" };
+            type = Theme.Choice("Problem type");
             type.Items.AddRange(Enum.GetValues<ProblemTypes>().Select(t => (object)Names.Of(t)).ToArray());
             fields.Controls.Add(new Label { Text = "Problem type", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) });
             fields.Controls.Add(type);

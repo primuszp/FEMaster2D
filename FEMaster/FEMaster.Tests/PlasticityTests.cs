@@ -86,6 +86,75 @@ namespace FEMaster.Tests
             Assert.InRange(m.TimeSteps[^1].CornerStrains[1], plastic, plastic + 1e-5);
         }
 
+        // Perzyna's model: under a constant stress the plastic strain approaches (stress - limit) / hardening as 1 - exp(-hardening t / viscosity),
+        // beside the creep; at a constant rate the stress stays viscosity x rate above the limit.
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStress, true)]
+        [InlineData(ProblemTypes.Axisymmetric, false)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void PlasticFlowTakesItsTime(ProblemTypes type, bool sixNodes)
+        {
+            foreach (bool warm in new[] { false, true })
+            {
+                var m = Bar(type, new Plasticity(10, 100, Viscosity: warm ? 500 : 50), 12);
+                (m.Relaxation, m.AnalysisTime, m.LoadDuration) = (new[] { new PronyTerm(0.6, warm ? 5 : 0.5) }, 3, 1);
+                if (warm) (m.InitialTemperature, m.Thermal) = (20, new Thermal(0, 0, 0, 2, 20, 0)); // everything ten times faster
+                Solve(m, sixNodes);
+                Assert.Null(m.Failure);
+                static double Creep(double t) => t < 0 ? 0 : (1 - 0.6 * Math.Exp(-0.4 * t / 0.5)) / 0.4 / 1000;
+                foreach (var s in m.TimeSteps)
+                {
+                    double plastic = 0.02 * (1 - Math.Exp(-2 * Math.Min(s.Time, 1))), viscous = 12 * (Creep(s.Time) - (s.IsLoaded ? 0 : Creep(s.Time - 1)));
+                    Assert.InRange(s.CornerPlastic[0] - plastic, -4e-4, 4e-4);
+                    Assert.InRange(s.CornerStrains[1] - plastic - viscous, -4e-4, 4e-4);
+                }
+            }
+
+            var pulled = Bar(type, new Plasticity(10, Viscosity: 200), 0);
+            pulled.Conditions = new[] { Fix(0, 0, 1), Fix(3, 1, 0), Fix(2, 0, 1) with { MoveY = 0.4, Curve = 1 } };
+            (pulled.Curves, pulled.AnalysisTime) = (new[] { new TimeCurve("even", 0, new[] { (0.0, 0.0), (10, 1) }) }, 10);
+            Solve(pulled, sixNodes);
+            Assert.Equal(10 + 200 * 0.01, pulled.GetElementValue(ResultType.SigmaY, 0), 3);
+        }
+
+        // The change of the stress that leads the solver must be the true one, on the cone and beyond its tip.
+        [Fact]
+        public void TheStiffnessIsTheDerivativeOfTheStress()
+        {
+            var random = new Random(1);
+            int tip = 0, cone = 0;
+            foreach (var type in Enum.GetValues<ProblemTypes>())
+                foreach (double resistance in new[] { 0, 300, 3000.0 })
+                    foreach (var plasticity in new[] { new Plasticity(4, 50), new Plasticity(0, 0, 3, 30, 10), new Plasticity(0, 0, 3, 30) })
+                        for (int k = 0; k < 40; k++)
+                        {
+                            var law = new YieldLaw(new Material(1000, 0.3) { Plasticity = plasticity }, type) with { Left = 0.6, Resistance = resistance };
+                            double[] at = Enumerable.Range(0, 4).Select(i => (random.NextDouble() - (k % 2 == 0 ? 0.5 : 0.1)) * 0.03).ToArray(), tangent = new double[16], other = new double[16];
+                            double[] Stress(double[] strain, double[] matrix)
+                            {
+                                double[] stress = new double[4], plastic = new double[5];
+                                law.Stress((double[])strain.Clone(), plastic, stress, matrix, new double[16]);
+                                return stress;
+                            }
+                            double[] here = Stress(at, tangent);
+                            double x = here[0] - here[1], y = here[1] - here[3];
+                            bool isTip = plasticity.Cohesion > 0 && Math.Abs(x) + Math.Abs(y) + Math.Abs(here[2]) < 1e-9;
+                            if (isTip) tip++; else cone++;
+                            if (isTip && resistance == 0) continue; // 0, but a little is kept on purpose
+                            for (int j = 0; j < (type == ProblemTypes.PlaneStress ? 3 : 4); j++)
+                            {
+                                const double h = 1e-7;
+                                double[] up = (double[])at.Clone(), down = (double[])at.Clone();
+                                up[j] += h;
+                                down[j] -= h;
+                                double[] a = Stress(up, other), b = Stress(down, other);
+                                for (int i = 0; i < 4; i++) Assert.InRange(tangent[i * 4 + j] - (a[i] - b[i]) / (2 * h), -0.5, 0.5);
+                            }
+                        }
+            Assert.True(tip > 50 && cone > 500, $"{tip} {cone}");
+        }
+
         // Pulled, held and pushed back by a support: compared with one material point followed in very small steps.
         [Theory]
         [InlineData(ProblemTypes.PlaneStress, false)]
@@ -327,6 +396,24 @@ namespace FEMaster.Tests
             Assert.Contains("Force of the support that moves by (0, -7.5), outline 3, edge 3:", m.Report());
         }
 
+        // What stays after each round of the pulses: asphalt gives way a little every time, less and less; steel only the first time.
+        [Theory]
+        [InlineData("pulse-truck", 3, true)]
+        [InlineData("pulse-flow-number", 20, true)]
+        [InlineData("pulse-press", 2, false)]
+        public void PulseExamplesLeaveTheirMark(string name, int rounds, bool grows)
+        {
+            var m = Model.Load(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Samples", name + ".fem")), e => throw e);
+            m.Analyse();
+            Assert.Null(m.Failure);
+            double period = m.Curves[0].Period;
+            int node = Enumerable.Range(0, m.NodesNo).MaxBy(i => grows ? m.Nodes[i].Y - m.Nodes[i].X * 1e-3 : m.Nodes[i].X);
+            var left = Enumerable.Range(1, rounds).Select(r => Math.Abs(m.TimeSteps.MinBy(s => Math.Abs(s.Time - r * period)).Deformations[2 * node + (grows ? 1 : 0)])).ToArray();
+            Assert.True(left[0] > 1e-3);
+            for (int r = 1; r < rounds; r++) Assert.True(grows ? left[r] > left[r - 1] : Math.Abs(left[r] / left[r - 1] - 1) < 0.01);
+            for (int r = 2; r < rounds; r++) Assert.True(left[r] - left[r - 1] < left[r - 1] - left[r - 2]);
+        }
+
         [Fact]
         public void WeightComesBeforeTheLoad()
         {
@@ -347,12 +434,14 @@ namespace FEMaster.Tests
         public void YieldingIsSavedAndReported()
         {
             var m = Bar(ProblemTypes.PlaneStress, new Plasticity(10.5, 100), 20);
-            m.Layers = new[] { new Layer(2, 2000, 0.2) { Plasticity = new Plasticity(0, 0, 9, 30, 5) } };
+            m.Layers = new[] { new Layer(2, 2000, 0.2) { Plasticity = new Plasticity(0, 0, 9, 30, 5, 7.5) } };
             var text = new StringWriter();
             m.Write(text);
             var read = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
             Assert.Equal(m.Materials.Select(x => x.Plasticity), read.Materials.Select(x => x.Plasticity));
 
+            Assert.Throws<InvalidOperationException>(() => Solve(read, false)); // no time to flow
+            read.Layers = new[] { new Layer(2, 2000, 0.2) { Plasticity = new Plasticity(0, 0, 9, 30, 5) } };
             Solve(read, false);
             Assert.StartsWith("The body fails at ", read.Failure);
             string report = read.Report();
@@ -379,6 +468,8 @@ namespace FEMaster.Tests
             Refused(m => m.Plasticity = new Plasticity(0, 5));
             Refused(m => m.Plasticity = new Plasticity(0, 0, 5, 20, 30));
             Refused(m => m.Plasticity = new Plasticity(0, 0, 5, 90));
+            Refused(m => m.Plasticity = new Plasticity(10, Viscosity: -1));
+            Refused(m => m.Plasticity = new Plasticity(0, Viscosity: 1));
             Refused(m => m.WheelSpacing = 1);
             Refused(m => (m.ProblemType, m.Plasticity) = (ProblemTypes.PlaneStress, new Plasticity(0, 0, 0, 30)));
         }

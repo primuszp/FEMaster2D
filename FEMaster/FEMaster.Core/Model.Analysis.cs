@@ -66,6 +66,8 @@ namespace FEMaster.Core
             Failure = null;
             if (AnalysisTime == 0 && Conditions.Any(c => c.Curve > 0))
                 throw new InvalidOperationException("A load or temperature follows a time curve, so the analysis needs an analysis time.");
+            if (AnalysisTime == 0 && Materials.Any(m => m.Plasticity.Viscosity > 0))
+                throw new InvalidOperationException("A material with a viscosity needs time to yield: set an analysis time, or set the viscosity to 0.");
 
             var sliding = SlidingSides();
             var mesh = new SolverMesh(this, sliding.Select(s => (s.A, s.B)).ToList());
@@ -192,6 +194,7 @@ namespace FEMaster.Core
             var relaxation = Materials.Select(m => m.Relaxation).Append(Array.Empty<PronyTerm>()).ToArray(); // the last one is for the bonds, which stay as they are
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
             var thermal = Materials.Select(m => m.Thermal).Append(default).ToArray();
+            var viscosity = Materials.Select(m => m.Plasticity.Viscosity).Append(0).ToArray();
             // what yields remembers its strains itself, without the plastic ones
             PronyTerm[] TermsOf(Part part) => part is YieldingPart ? Array.Empty<PronyTerm>() : relaxation[part.Material];
             foreach (var part in parts)
@@ -217,7 +220,7 @@ namespace FEMaster.Core
             // Length of a step as each part feels it, from the mean temperature of its corners.
             double[] OwnSteps(int s) => parts.Select(part =>
             {
-                if (relaxation[part.Material].Length == 0 || steps[s].Step == 0) return steps[s].Step;
+                if ((relaxation[part.Material].Length == 0 && viscosity[part.Material] == 0) || steps[s].Step == 0) return steps[s].Step;
                 int corners = part.IsSide ? 2 : part is YieldingPart && !QuadraticElements ? part.Nodes.Length : 3;
                 double mean = 0;
                 for (int i = 0; i < corners; i++)
@@ -313,7 +316,9 @@ namespace FEMaster.Core
                     var felts = parts.Select((part, p) => part is YieldingPart ? relaxation[part.Material].Select(t => t.Share * Felt(t, ownSteps[p])).ToArray() : null).ToArray();
                     for (int p = 0; p < parts.Count; p++)
                     {
-                        if (parts[p] is not YieldingPart part || felts[p].Length == 0) continue;
+                        if (parts[p] is not YieldingPart part) continue;
+                        (part.Viscosity, part.Duration) = (viscosity[part.Material], ownSteps[p]);
+                        if (felts[p].Length == 0) continue;
                         part.Scale = scale[p];
                         var fades = relaxation[part.Material].Select(t => Math.Exp(-ownSteps[p] / t.Time)).ToArray();
                         foreach (var point in part.Points) point.StartStep(held[part.Material], fades, felts[p], scale[p]);
