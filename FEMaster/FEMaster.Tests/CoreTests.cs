@@ -781,6 +781,122 @@ namespace FEMaster.Tests
             Assert.Equal(2, along[^1].Distance, 6);
         }
 
+        // Expected values: layered elastic theory; deflection, then the horizontal strain on the axis at the bottom of each layer.
+        public static readonly TheoryData<string, double[][], double, double[]> Pavements = new TheoryData<string, double[][], double, double[]>
+        {
+            { "half-space", new[] { new[] { 0, 50, 0.4, -1 } }, 150, new[] { 3.5280 } },
+            { "concrete on soft ground", new[] { new[] { 400, 30000, 0.2, -1 }, new[] { 0, 40, 0.4, -1 } }, 150, new[] { 0.208592, 1.40953e-5 } },
+            { "soft on rock", new[] { new[] { 50, 3000, 0.35, -1 }, new[] { 300, 200, 0.35, -1 }, new[] { 200, 100, 0.4, -1 }, new[] { 0, 20000, 0.2, -1 } }, 150,
+                new[] { 0.591027, 0.000452535, 0.000383424, 6.09626e-07 } },
+            { "7 layers with bonds", new[] { new[] { 40, 6000, 0.35, -1 }, new[] { 60, 7000, 0.35, 1 }, new[] { 100, 5000, 0.35, 0.1 }, new[] { 200, 8000, 0.25, 0 },
+                new[] { 200, 400, 0.35, -1 }, new[] { 300, 150, 0.4, -1 }, new[] { 0, 60, 0.4, -1 } }, 120,
+                new[] { 0.288874 * 0.7 / 0.8, 7.32566e-05 * 0.7 / 0.8, 9.67319e-05 * 0.7 / 0.8, 9.62344e-05 * 0.7 / 0.8, 6.1438e-05 * 0.7 / 0.8, 6.62311e-05 * 0.7 / 0.8, 5.78095e-05 * 0.7 / 0.8 } },
+            { "20 thin layers", Enumerable.Range(0, 20).Select(i => new[] { 20, i % 2 == 0 ? 6000 : 2500, 0.35, -1 }).Append(new[] { 0, 50, 0.4, -1 }).ToArray(), 150,
+                new[] { 0.364267, -5.1529e-05, -3.13017e-05, -8.34657e-06, -3.30409e-06, 1.37902e-05, 9.88314e-06, 2.25828e-05, 1.60594e-05, 2.60967e-05, 2.0057e-05, 2.86642e-05,
+                    2.42692e-05, 3.22839e-05, 3.0049e-05, 3.81294e-05, 3.86338e-05, 4.74402e-05, 5.18158e-05, 6.22021e-05, 7.27775e-05 } }
+        };
+
+        [Theory]
+        [MemberData(nameof(Pavements))]
+        public void PavementOfAnyLayersAgreesWithTheory(string name, double[][] layers, double radius, double[] expected)
+        {
+            var m = new Model();
+            new Pavement(layers.Select(l => new PavementLayer(l[0], new Material(l[1], l[2]) { Bond = l[3] < 0 ? null : l[3] })).ToArray(), 0.7, radius).ApplyTo(m);
+            m.Analyse();
+            Assert.True(m.ElementsNo < 13000, name);
+            Assert.Equal(layers.Length, m.Materials.Length);
+            Assert.Equal(1, -m.GetDeformationY(NodesWhere(m, n => n.X == 0 && n.Y == 0).Single()) / expected[0], 0.005);
+            var strain = m.GetCornerValues(ResultType.EpsilonX, out _, out _);
+            for (int k = 0; k < m.Layers.Length; k++)
+            {
+                double at = Enumerable.Range(0, strain.Length).Where(i => Corner(m, i) is var n && n.X == 0 && n.Y == m.Layers[k].Top && m.MaterialOf(i / 3) == k).Average(i => strain[i]);
+                Assert.Equal(expected[k + 1], at, 0.02 * expected.Skip(1).Max(Math.Abs));
+            }
+        }
+
+        [Fact]
+        public void PavementIsReadBackAndChanged()
+        {
+            var layers = new[]
+            {
+                new PavementLayer(40, new Material(6000, 0.35) { Relaxation = new[] { new PronyTerm(0.5, 1) } }), new PavementLayer(110, new Material(5000, 0.3) { Bond = 0.5, Density = 2e-9 }),
+                new PavementLayer(0, new Material(50, 0.4) { Bond = 0 })
+            };
+            var m = new Model();
+            Assert.Null(Pavement.Of(m));
+            new Pavement(layers, 0.7, 150, 360).ApplyTo(m);
+            m.AsphaltLayers = 2;
+            m.Curves = new[] { TimeCurve.Sine("load", 2) };
+            m.Conditions = m.Conditions.Select(c => c.Kind == ConditionKind.Pressure ? c with { Curve = 1 } : c).ToArray();
+
+            // through a file, and with one layer more
+            var text = new StringWriter();
+            m.Write(text);
+            var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal((m.MeshGrowth, 2, m.ElementsNo), (back.MeshGrowth, back.AsphaltLayers, back.ElementsNo));
+            var read = Pavement.Of(back);
+            Assert.Equal((0.7, 150.0, 360.0), (read.Pressure, read.Radius, read.WheelSpacing));
+            Assert.Equal(new[] { 40.0, 110, 0 }, read.Layers.Select(l => l.Thickness));
+            Assert.Equal(new double?[] { null, 0.5, 0 }, read.Layers.Select(l => l.Material.Bond));
+            (read with { Pressure = 0.9, Layers = read.Layers.Take(2).Append(new PavementLayer(200, new Material(300, 0.35))).Append(read.Layers[2]).ToArray() }).ApplyTo(back);
+            Assert.Equal(new[] { -40.0, -150, -350 }, back.Layers.Select(l => l.Top));
+            Assert.Equal((0.9, 1), back.Conditions.Where(c => c.Kind == ConditionKind.Pressure).Select(c => (c.X, c.Curve)).Single());
+            Assert.Equal(0.5, back.Relaxation.Single().Share);
+            Assert.Equal(2e-9, back.Layers[0].Density);
+
+            // down to a half-space
+            (read with { Layers = read.Layers.TakeLast(1).ToArray() }).ApplyTo(back);
+            Assert.Empty(back.Layers);
+            Assert.Equal(50, back.YoungModulus);
+            Assert.NotNull(Pavement.Of(back));
+
+            foreach (var wrong in new[] { read with { Layers = Array.Empty<PavementLayer>() }, read with { Radius = 0 }, read with { WheelSpacing = -1 },
+                read with { Layers = new[] { new PavementLayer(0, layers[0].Material), layers[2] } } })
+                Assert.Throws<InvalidOperationException>(() => wrong.ApplyTo(new Model()));
+
+            // the older sample is a pavement too, other models are not
+            Assert.Equal(new[] { 150.0, 300, 0 }, Pavement.Of(Sample("pavement")).Layers.Select(l => l.Thickness));
+            Assert.Null(Pavement.Of(Sample("plhole")));
+            var moved = Sample("pavement");
+            moved.Conditions = moved.Conditions.Append(On(2, ConditionKind.Support, 1)).ToArray();
+            Assert.Null(Pavement.Of(moved));
+        }
+
+        [Fact]
+        public void AsphaltOfSeveralLayersIsCheckedAtEachBottom()
+        {
+            var m = new Model();
+            new Pavement(new[] { 6000.0, 5000, 300, 50 }.Select((e, i) => new PavementLayer(80, new Material(e, 0.35) { Bond = i == 1 ? 0 : null })).ToArray(), 0.7, 150).ApplyTo(m);
+            m.Analyse();
+            double one = m.AsphaltStrain.Value.Strain;
+            m.AsphaltLayers = 2;
+            Assert.True(m.AsphaltStrain.Value.Strain >= one);
+            m.Layers = m.Layers.Select(l => l with { Bond = null }).ToArray();
+            m.Analyse();
+            double both = m.AsphaltStrain.Value.Strain;
+            m.AsphaltLayers = 1;
+            Assert.True(both > 2 * m.AsphaltStrain.Value.Strain); // bonded, only the lower one is stretched much
+        }
+
+        [Fact]
+        public void ElementsGrowAwayFromTheLoad()
+        {
+            var m = new Model { YoungModulus = 1000, PoissonRatio = 0.3, MeshSize = 1, MeshGrowth = 0.2, Contours = new[] { Rect(0, 0, 100, 60) } };
+            m.Conditions = new[] { On(0, ConditionKind.Support, 1, 1), new Condition(ConditionKind.Force, 0, 2, 0, 0, -5) };
+            MeshGenerator.Generate(m);
+            double Longest(TriangleElement e)
+            {
+                var p = new[] { e.Node1, e.Node2, e.Node3 }.Select(i => m.Nodes[i - 1]).ToArray();
+                return Enumerable.Range(0, 3).Max(i => Math.Sqrt(Math.Pow(p[i].X - p[(i + 1) % 3].X, 2) + Math.Pow(p[i].Y - p[(i + 1) % 3].Y, 2)));
+            }
+            double Distance(TriangleElement e) => Math.Sqrt(Math.Pow(m.Nodes[e.Node1 - 1].X - 100, 2) + Math.Pow(m.Nodes[e.Node1 - 1].Y - 60, 2));
+            Assert.InRange(m.ElementsNo, 100, 2000); // the same size everywhere would take 14000
+            Assert.All(m.Elements, e => Assert.True(Longest(e) < 1.5 * (1 + 0.2 * (Distance(e) + Longest(e)))));
+            Assert.Contains(m.Elements, e => Longest(e) > 8);
+            Assert.Equal(6000, AreaOf(m, 0), 6);
+            Assert.Equal(0.1, MeshRefiner.Refine(m).MeshGrowth);
+        }
+
         // Expected values: layered elastic theory with slip = shear stress / bond between the asphalt and the base.
         [Theory]
         [InlineData(100, 0.59017, 184.37, 180.23)]

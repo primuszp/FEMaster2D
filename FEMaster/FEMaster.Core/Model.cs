@@ -82,6 +82,12 @@ namespace FEMaster.Core
         /// <summary>Largest element size for mesh generation, 0 = automatic.</summary>
         public double MeshSize { get; set; }
 
+        /// <summary>
+        /// How much larger the elements may be for each unit of distance from the loads on the outlines, 0 = the same size everywhere.
+        /// The element sizes are then those at the load.
+        /// </summary>
+        public double MeshGrowth { get; set; }
+
         /// <summary>True if the mesh was generated from <see cref="Contours"/>, so it may be regenerated.</summary>
         public bool IsMeshGenerated { get; set; }
 
@@ -399,6 +405,8 @@ namespace FEMaster.Core
             if (!Layers.All(l => double.IsFinite(l.Top))) throw new InvalidOperationException("The top of a layer must be a finite number.");
             if (Layers.Select(l => l.Top).Distinct().Count() < Layers.Length)
                 throw new InvalidOperationException("Two layers have the same top.");
+            if (!(MeshGrowth >= 0) || double.IsInfinity(MeshGrowth)) throw new InvalidOperationException("The growth of the elements cannot be negative.");
+            if (AsphaltLayers < 1) throw new InvalidOperationException("At least one layer is asphalt.");
             if (!(Thickness > 0) || double.IsInfinity(Thickness))
                 throw new InvalidOperationException("The thickness must be positive.");
             if (!(WheelSpacing >= 0) || double.IsInfinity(WheelSpacing))
@@ -677,6 +685,8 @@ namespace FEMaster.Core
                     model.MeshSize = Number(parts[1]);
                     model.IsMeshGenerated = parts[2] == "1";
                 }
+                else if (parts.Length == 2 && parts[0] == "growth") model.MeshGrowth = Number(parts[1]);
+                else if (parts.Length == 2 && parts[0] == "asphalt") model.AsphaltLayers = Count(parts[1]);
                 else if (parts.Length == 2 && parts[0] == "wheels") model.WheelSpacing = Number(parts[1]);
                 else if (parts.Length == 2 && parts[0] == "temperature") model.InitialTemperature = Number(parts[1]);
                 else if (parts.Length == 8 && parts[0] == "thermal")
@@ -754,6 +764,8 @@ namespace FEMaster.Core
             writer.WriteLine("%nodes, elements, point loads, supports, E, Nu, Thk, problem type (0 plane stress, 1 plane strain, 2 axisymmetric)");
             Line($"{NodesNo}, {ElementsNo}, {LoadsNo}, {SupportsNo}, {YoungModulus:R}, {PoissonRatio:R}, {Thickness:R}, {(int)ProblemType}");
             Line($"{Directive}mesh {MeshSize:R} {(IsMeshGenerated ? 1 : 0)}");
+            if (MeshGrowth != 0) Line($"{Directive}growth {MeshGrowth:R}");
+            if (AsphaltLayers != 1) Line($"{Directive}asphalt {AsphaltLayers}");
             if (QuadraticElements) writer.WriteLine(Directive + "quadratic");
             if (AsphaltFatigue != default || SubgradeFatigue != default)
                 Line($"{Directive}fatigue {AsphaltFatigue.K1:R} {AsphaltFatigue.K2:R} {SubgradeFatigue.K1:R} {SubgradeFatigue.K2:R}");

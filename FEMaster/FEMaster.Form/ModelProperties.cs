@@ -153,10 +153,13 @@ namespace FEMaster.Form
 
         private void EditFatigue(Action<Model> edit) => editor.Apply(m => { edit(m); m.ValidateMaterial(); }, keepResults: true);
 
-        [Category("Pavement life"), DisplayName("Asphalt k1"), Description(Law + "The asphalt is the project material.")]
+        [Category("Pavement life"), DisplayName("Asphalt layers"), Description("How many layers from the surface down are asphalt; the largest strain at the bottom of any of them counts.")]
+        public int AsphaltLayers { get => Model.AsphaltLayers; set => EditFatigue(m => m.AsphaltLayers = value); }
+
+        [Category("Pavement life"), DisplayName("Asphalt k1"), Description(Law + "The asphalt is the project material and maybe the layers below it.")]
         public double AsphaltK1 { get => Model.AsphaltFatigue.K1; set => EditFatigue(m => m.AsphaltFatigue = m.AsphaltFatigue with { K1 = value }); }
 
-        [Category("Pavement life"), DisplayName("Asphalt k2"), Description(Law + "The asphalt is the project material.")]
+        [Category("Pavement life"), DisplayName("Asphalt k2"), Description(Law + "The asphalt is the project material and maybe the layers below it.")]
         public double AsphaltK2 { get => Model.AsphaltFatigue.K2; set => EditFatigue(m => m.AsphaltFatigue = m.AsphaltFatigue with { K2 = value }); }
 
         [Category("Pavement life"), DisplayName("Subgrade k1"), Description(Law + "The subgrade is the lowest layer.")]
@@ -195,6 +198,18 @@ namespace FEMaster.Form
             set => editor.Apply(m =>
             {
                 m.MeshSize = value;
+                m.ValidateMaterial();
+                if (m.IsMeshGenerated) MeshGenerator.Generate(m);
+            });
+        }
+
+        [Category("Mesh"), DisplayName("Size growth"), Description("Elements may be this much larger for each unit of distance from the loads on the outlines; the element sizes are then those at the load. 0 = the same everywhere, 0.1 suits most bodies.")]
+        public double MeshGrowth
+        {
+            get => Model.MeshGrowth;
+            set => editor.Apply(m =>
+            {
+                m.MeshGrowth = value;
                 m.ValidateMaterial();
                 if (m.IsMeshGenerated) MeshGenerator.Generate(m);
             });

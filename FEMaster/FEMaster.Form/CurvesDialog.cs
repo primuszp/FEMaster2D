@@ -54,18 +54,7 @@ namespace FEMaster.Form
             name.TextChanged += (s, e) => ReadCurve();
             period.TextChanged += (s, e) => ReadCurve();
 
-            grid = new DataGridView
-            {
-                Dock = DockStyle.Fill, BackgroundColor = Theme.Field, GridColor = Theme.Border, BorderStyle = BorderStyle.None, EnableHeadersVisualStyles = false,
-                RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, AllowUserToResizeRows = false, AccessibleName = "Points of the curve",
-                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
-            };
-            grid.DefaultCellStyle.BackColor = Theme.Field;
-            grid.DefaultCellStyle.ForeColor = Theme.Text;
-            grid.DefaultCellStyle.SelectionBackColor = Theme.Accent;
-            grid.DefaultCellStyle.SelectionForeColor = Color.White;
-            grid.ColumnHeadersDefaultCellStyle.BackColor = grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Bar;
-            grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Text;
+            grid = Theme.Grid("Points of the curve");
             grid.Columns.Add("time", "Time");
             grid.Columns.Add("factor", "Factor");
             foreach (DataGridViewColumn c in grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
@@ -131,14 +120,14 @@ namespace FEMaster.Form
             return column;
         }
 
-        private static FlowLayoutPanel Row(params Control[] controls)
+        internal static FlowLayoutPanel Row(params Control[] controls)
         {
             var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
             row.Controls.AddRange(controls);
             return row;
         }
 
-        private static Button Tool(string text, Action run)
+        internal static Button Tool(string text, Action run)
         {
             var button = Theme.Button(text, DialogResult.None);
             button.MinimumSize = Size.Empty;

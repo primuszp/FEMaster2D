@@ -51,6 +51,7 @@ namespace FEMaster.Core
             result.ClearResults();
             result.Nodes = nodes.ToArray();
             if (source.IsMeshGenerated) result.MeshSize = MeshGenerator.ElementSize(source) / 2;
+            if (source.IsMeshGenerated) result.MeshGrowth = source.MeshGrowth / 2;
             if (source.IsMeshGenerated) result.Layers = source.Layers.Select(l => l with { MeshSize = l.MeshSize / 2 }).ToArray();
             if (source.IsMeshGenerated) result.Regions = source.Regions.Select(r => r with { MeshSize = r.MeshSize / 2 }).ToArray();
             result.Elements = elems.ToArray();

@@ -25,7 +25,16 @@ namespace FEMaster.Core
     /// The material of the project fills what is above the first layer.
     /// </summary>
     public sealed record Layer(double Top, double YoungModulus, double PoissonRatio, double MeshSize = 0)
-        : Material(YoungModulus, PoissonRatio, MeshSize);
+        : Material(YoungModulus, PoissonRatio, MeshSize)
+    {
+        public Layer(double top, Material m) : this(top, m.YoungModulus, m.PoissonRatio, m.MeshSize)
+        {
+            Relaxation = m.Relaxation;
+            Thermal = m.Thermal;
+            Bond = m.Bond;
+            Density = m.Density;
+        }
+    }
 
     /// <summary>An outline that is filled with its own material, instead of the project material or a hole.</summary>
     /// <param name="Contour">Index of the outline.</param>

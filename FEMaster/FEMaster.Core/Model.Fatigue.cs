@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace FEMaster.Core
 {
@@ -11,16 +12,19 @@ namespace FEMaster.Core
         public double Repetitions(double strain) => strain > 0 ? K1 * Math.Pow(strain, -K2) : double.PositiveInfinity;
     }
 
-    // Life of a layered pavement: the project material is the asphalt, the lowest layer the subgrade.
+    // Life of a layered pavement: the project material and maybe some layers below it are the asphalt, the lowest layer the subgrade.
     public partial class Model
     {
         public FatigueLaw AsphaltFatigue { get; set; }
 
         public FatigueLaw SubgradeFatigue { get; set; }
 
-        /// <summary>Largest horizontal tension at the bottom of the project material; null without results or layers.</summary>
-        public (double Strain, double X)? AsphaltStrain => Layers.Length == 0 ? null
-            : LargestAt(Layers[0].Top, 0, (ResultType.EpsilonX, 1), (ResultType.EpsilonZ, 1));
+        /// <summary>How many layers from the surface down are asphalt.</summary>
+        public int AsphaltLayers { get; set; } = 1;
+
+        /// <summary>Largest horizontal tension at the bottom of the asphalt layers; null without results or layers.</summary>
+        public (double Strain, double X)? AsphaltStrain => !HasResults || Layers.Length == 0 ? null
+            : Enumerable.Range(0, Math.Min(AsphaltLayers, Layers.Length)).Select(i => LargestAt(Layers[i].Top, i, (ResultType.EpsilonX, 1), (ResultType.EpsilonZ, 1))).MaxBy(s => s?.Strain);
 
         /// <summary>Largest vertical compression, as a positive number, at the top of the lowest layer; null without results or layers.</summary>
         public (double Strain, double X)? SubgradeStrain => Layers.Length == 0 ? null

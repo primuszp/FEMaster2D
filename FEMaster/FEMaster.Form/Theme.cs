@@ -56,6 +56,23 @@ namespace FEMaster.Form
             grid.SelectedItemWithFocusForeColor = Color.White;
         }
 
+        public static DataGridView Grid(string name)
+        {
+            var grid = new DataGridView
+            {
+                Dock = DockStyle.Fill, BackgroundColor = Field, GridColor = Border, BorderStyle = BorderStyle.None, EnableHeadersVisualStyles = false,
+                RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, AllowUserToResizeRows = false, AccessibleName = name,
+                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
+            };
+            grid.DefaultCellStyle.BackColor = Field;
+            grid.DefaultCellStyle.ForeColor = Text;
+            grid.DefaultCellStyle.SelectionBackColor = Accent;
+            grid.DefaultCellStyle.SelectionForeColor = Color.White;
+            grid.ColumnHeadersDefaultCellStyle.BackColor = grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Bar;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Text;
+            return grid;
+        }
+
         public static Button Button(string text, DialogResult result) => new Button
         {
             Text = text,
