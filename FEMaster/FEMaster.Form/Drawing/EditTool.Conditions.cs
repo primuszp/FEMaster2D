@@ -18,7 +18,7 @@ namespace FEMaster.Form.Drawing
         private Condition hover;
 
         /// <summary>Asks for the components of a load; null means cancelled. The condition holds the present values.</summary>
-        public Func<Condition, (double X, double Y)?> AskLoad { get; set; }
+        public Func<Condition, Condition> AskLoad { get; set; }
 
         /// <summary>Condition that is drawn highlighted.</summary>
         public Condition SelectedCondition { get; set; }
@@ -138,7 +138,7 @@ namespace FEMaster.Form.Drawing
         public void EditCondition(Condition load)
         {
             if (HasValue(load) && AskLoad?.Invoke(load) is { } value)
-                SetCondition(load with { X = value.X, Y = value.Y });
+                SetCondition(value);
         }
 
         public void SetCondition(Condition c)
@@ -233,7 +233,7 @@ namespace FEMaster.Form.Drawing
                     break;
 
                 case ConditionKind.Temperature when c != hover:
-                    Label($"T = {c.X:G4}", 14, 0.25);
+                    Label($"T = {c.X:G4}{Curve()}", 14, 0.25);
                     break;
 
                 case ConditionKind.Force when !c.IsEmpty:
@@ -248,7 +248,7 @@ namespace FEMaster.Form.Drawing
                         if (!c.IsPoint && Math.Abs(pull) <= 0.1f) tail = Glyphs.Along(Glyphs.Along(p, along, -length / 2), o, 9);
                         Glyphs.Arrow(g, tail, along, length, color);
                     }
-                    Label($"F = {size:G4}", 46);
+                    Label($"F = {size:G4}{Curve()}", 46);
                     break;
 
                 case ConditionKind.Pressure when !c.IsEmpty:
@@ -257,9 +257,11 @@ namespace FEMaster.Form.Drawing
                         if (c.X > 0) Glyphs.Arrow(g, Glyphs.Along(p, o, 24), new PointF(-o.X, -o.Y), 24, color);
                         else Glyphs.Arrow(g, p, o, 24, color);
                     }
-                    Label($"p = {c.X:G4}", 38);
+                    Label($"p = {c.X:G4}{Curve()}", 38);
                     break;
             }
+
+            string Curve() => c.Curve > 0 ? " × " + editor.Model.Curves[c.Curve - 1].Name : "";
 
             // a temperature often shares its edge with a load, so its label is not in the middle
             void Label(string text, float distance, double at = 0.5)

@@ -45,6 +45,12 @@ and remove the slow assembly, solver and drawing code.
 - The relaxation speed now differs from place to place, so the memory is kept per element. Free strains are remembered like displacements.
 - Checked against Timoshenko's hot tube, layers in series, the series solution of a slab, and an integral over time for its stress.
 
-**Non-goals:** curved elements, DXF import, load histories other than on/off, heat exchange with air, elastic moduli that depend on temperature.
+**Sixth step: time curves**
+- `TimeCurve`: factor over time, piecewise linear, with jumps and a period. `Condition.Curve` picks one; nothing in it is specific to pavements.
+- `Model.Time.cs` plans the steps: they end at every corner of the curves, start short after a jump and grow. Equal steps share one factored system.
+- Loads with the same curve share one load vector. Edge temperatures are taken at the stages of the heat solver.
+- Checked against the exact creep under repeated pulses, the sum of single loads, and the damped daily wave in deep ground.
+
+**Non-goals:** curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.

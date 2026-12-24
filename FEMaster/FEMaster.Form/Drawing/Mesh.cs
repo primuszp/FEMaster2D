@@ -49,7 +49,7 @@ namespace FEMaster.Form.Drawing
         public void AutoScaleDeformationZoom()
         {
             if (!model.HasResults) return;
-            double maxDisp = model.Deformations.Max(Math.Abs);
+            double maxDisp = model.TimeSteps.Max(s => s.LargestDisplacement); // one scale for all moments
             double span = Math.Max(
                 model.Nodes.Max(n => n.X) - model.Nodes.Min(n => n.X),
                 model.Nodes.Max(n => n.Y) - model.Nodes.Min(n => n.Y));

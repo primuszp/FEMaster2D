@@ -139,7 +139,7 @@ namespace FEMaster.Core
             return (Math.PI * length * (2 * ra + rb) / 3, Math.PI * length * (ra + 2 * rb) / 3);
         }
 
-        private void ApplyConditions(SolverMesh mesh, bool[] isFixed, double[] loads)
+        private void ApplyConditions(SolverMesh mesh, bool[] isFixed, Func<int, double[]> loadsOf)
         {
             if (Conditions.Length == 0) return;
 
@@ -159,6 +159,7 @@ namespace FEMaster.Core
                     }
                     continue;
                 }
+                var loads = loadsOf(c.Curve);
                 foreach (var f in ForcesOn(outline, c.First, c.Count, c.Kind, c.X, c.Y, boundary, mesh))
                 {
                     loads[f.Key * 2] += f.Value.Fx;
@@ -211,10 +212,11 @@ namespace FEMaster.Core
             return new Node(0, axisymmetric ? 0 : x / total, y / total);
         }
 
-        private static Condition ReadCondition(string[] parts, List<(double, double)[]> contours)
+        private static Condition ReadCondition(string[] parts, List<(double, double)[]> contours, int curves)
         {
             var c = new Condition(Enum.Parse<ConditionKind>(parts[1], true),
-                Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6]));
+                Count(parts[2]), Count(parts[3]), Count(parts[4]), Number(parts[5]), Number(parts[6])) { Curve = parts.Length > 7 ? Count(parts[7]) : 0 };
+            if (c.Curve > curves) throw new InvalidDataException("A load refers to a time curve that does not exist.");
             if (c.Contour >= contours.Count || c.First >= contours[c.Contour].Length || c.Count > contours[c.Contour].Length
                 || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind is ConditionKind.Pressure or ConditionKind.Infinite or ConditionKind.Temperature))
                 throw new InvalidDataException("A support or load refers to an outline that does not exist.");

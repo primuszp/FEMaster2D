@@ -846,6 +846,174 @@ namespace FEMaster.Tests
             Assert.Throws<InvalidOperationException>(() => m.Analyse());
         }
 
+        private static readonly TimeCurve Pulses = new TimeCurve("wheel pass", 5, new[] { (0.0, 0.0), (0.5, 1.0), (1.0, 1.0), (1.0, 0.25), (2.0, 0.0) });
+
+        [Fact]
+        public void TimeCurveJumpsHoldsAndRepeats()
+        {
+            foreach (double start in new[] { 0, 5, 5000.0 })
+            {
+                Assert.Equal(0.5, Pulses.At(start + 0.25, true), 9);
+                Assert.Equal((1.0, 0.25), (Pulses.At(start + 1, false), Pulses.At(start + 1, true)));
+                Assert.Equal(0, Pulses.At(start + 4, true));
+            }
+            var saw = new TimeCurve("", 0.1, new[] { (0.02, 3.0), (0.1, 7.0) });
+            Assert.Equal((3.0, 7.0, 3.0), (saw.At(0, true), saw.At(0.1 * 3, false), saw.At(0.1 * 3, true)));
+            Assert.Equal(7, (saw with { Period = 0 }).At(9, true));
+            Assert.Throws<InvalidOperationException>(() => (saw with { Period = 0.05 }).Validate());
+            Assert.Throws<InvalidOperationException>(() => (saw with { Points = new[] { (1.0, 0.0), (0.5, 0.0) } }).Validate());
+        }
+
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStrain, true)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void RepeatedLoadOnViscoelasticBodyAgreesWithTheory(ProblemTypes type, bool quadratic)
+        {
+            const double p = 6, share = 0.8, time = 2, e = 1000, lambda = (1 - share) / time;
+            var m = new Model
+            {
+                YoungModulus = e, PoissonRatio = 0, MeshSize = 2, ProblemType = type, QuadraticElements = quadratic, Contours = new[] { Rect(0, 0, 4, 1) },
+                Relaxation = new[] { new PronyTerm(share, time) }, AnalysisTime = 52, Curves = new[] { Pulses },
+                Conditions = new[] { On(0, ConditionKind.Support, 1, 1), On(2, ConditionKind.Pressure, p) with { Curve = 1 } }
+            };
+            MeshGenerator.Generate(m);
+            m.Analyse();
+
+            // the creep after a sudden load, and its integral: the creep under a load that grows evenly
+            double Sudden(double t) => t < 0 ? 0 : (1 - share * Math.Exp(-lambda * t)) / (1 - share) / e;
+            double Growing(double t) => t < 0 ? 0 : (t - share * (1 - Math.Exp(-lambda * t)) / lambda) / (1 - share) / e;
+            int top = NodesWhere(m, n => n.Y == 1)[0];
+            double largest = 0, worst = 0;
+            foreach (var step in m.TimeSteps)
+            {
+                double u = 0;
+                for (double s = 0; s <= step.Time; s += 5)
+                {
+                    double t = step.Time - s;
+                    u += 2 * Growing(t) - 2 * Growing(t - 0.5) - 0.25 * Growing(t - 1) + 0.25 * Growing(t - 2);
+                    if (t > 1 || (t == 1 && Math.Abs(step.CornerStresses[1]) < 0.5 * p)) u -= 0.75 * Sudden(t - 1);
+                }
+                largest = Math.Max(largest, p * u);
+                worst = Math.Max(worst, Math.Abs(-step.Deformations[2 * top + 1] - p * u));
+            }
+            Assert.InRange(worst / largest, 0, 0.005);
+            Assert.Equal(52, m.TimeSteps[^1].Time);
+        }
+
+        [Fact]
+        public void EachLoadFollowsItsOwnCurve()
+        {
+            // elastic: at every moment the sum of the two loads, each times its factor
+            var m = Meshed(1, Rect(0, 0, 6, 2));
+            Model With(params Condition[] conditions)
+            {
+                var one = m.Snapshot();
+                one.Conditions = conditions.Prepend(On(3, ConditionKind.Support, 1, 1)).ToArray();
+                one.Analyse();
+                return one;
+            }
+            m.Curves = new[] { Pulses, new TimeCurve("ramp", 0, new[] { (0.0, 0.0), (7.0, 1.0) }) };
+            Condition push = On(1, ConditionKind.Force, 5, 1), press = On(2, ConditionKind.Pressure, 3);
+            Model a = With(push), b = With(press);
+            Assert.Throws<InvalidOperationException>(() => With(push with { Curve = 1 })); // no analysis time
+
+            m.AnalysisTime = 12;
+            var both = With(push with { Curve = 1 }, press with { Curve = 2 });
+            Assert.True(both.TimeSteps.Length > 20);
+            Assert.Equal(both.TimeSteps.Max(s => s.LargestDisplacement), both.TimeSteps[both.CurrentStep].LargestDisplacement);
+            for (int s = 0; s < both.TimeSteps.Length; s++)
+            {
+                var step = both.TimeSteps[s];
+                bool after = s == 0 || both.TimeSteps[s - 1].Time == step.Time;
+                double fa = Pulses.At(step.Time, after), fb = Math.Min(step.Time / 7, 1);
+                for (int i = 0; i < step.Deformations.Length; i++)
+                {
+                    Assert.Equal(fa * a.Deformations[i] + fb * b.Deformations[i], step.Deformations[i], 9);
+                    Assert.Equal(fa * a.Reactions[i] + fb * b.Reactions[i], step.Reactions[i], 7);
+                }
+            }
+            int node = NodesWhere(both, n => n.X == 6)[0];
+            both.ShowTimeStep(7);
+            Assert.Equal(both.GetDeformationY(node), both.History(ResultType.Uy, node)[7].Value);
+            int corner = Enumerable.Range(0, both.ElementsNo * 3).First(i => new[] { both.Elements[i / 3].Node1, both.Elements[i / 3].Node2, both.Elements[i / 3].Node3 }[i % 3] == node + 1);
+            Assert.Equal(both.GetCornerValues(ResultType.VonMises, out _, out _)[corner], both.History(ResultType.VonMises, node)[7].Value, 9);
+        }
+
+        [Fact]
+        public void DailyTemperatureFadesWithDepthAsInTheory()
+        {
+            // 15 +- 10 degrees at the surface of deep ground; the wave gets smaller and later with depth
+            const double day = 24, diffusivity = 0.5, amplitude = 10;
+            double depth = Math.Sqrt(2 * diffusivity * day / (2 * Math.PI));
+            var m = Heated(false, ProblemTypes.PlaneStrain, Rect(0, -8 * depth, 0.5, 0), 0.25, Warm(2, 15 + amplitude) with { Curve = 1 }, On(0, ConditionKind.Support, 1, 1));
+            m.InitialTemperature = 15;
+            m.Thermal = new Thermal(diffusivity * 2, 2, 0, 0, 0, 0);
+            m.Curves = new[] { TimeCurve.Sine("day", day) };
+            m.AnalysisTime = 4 * day;
+            m.Analyse();
+            Assert.Equal(4 * day, m.TimeSteps[^1].Time, 9);
+            foreach (var step in m.TimeSteps.Where(s => s.Time >= 3 * day))
+                for (int i = 0; i < m.NodesNo; i++)
+                {
+                    double x = -m.Nodes[i].Y / depth;
+                    double exact = 15 + amplitude * Math.Exp(-x) * Math.Sin(2 * Math.PI * step.Time / day - x);
+                    Assert.InRange(step.Temperatures[i] - exact, -0.02 * amplitude, 0.02 * amplitude);
+                }
+        }
+
+        [Fact]
+        public void SteadyTemperatureFollowsItsCurveAtOnce()
+        {
+            var m = Heated(true, ProblemTypes.PlaneStress, Rect(0, 0, 4, 3), 1.5, Warm(2, 30) with { Curve = 1 }, On(0, ConditionKind.Support, 0, 1), On(3, ConditionKind.Support, 1));
+            m.InitialTemperature = 10;
+            m.Curves = new[] { Pulses };
+            m.AnalysisTime = 7;
+            m.Analyse();
+            for (int s = 0; s < m.TimeSteps.Length; s++)
+            {
+                var step = m.TimeSteps[s];
+                double rise = 20 * Pulses.At(step.Time, s == 0 || m.TimeSteps[s - 1].Time == step.Time);
+                for (int i = 0; i < m.NodesNo; i++)
+                {
+                    Assert.Equal(10 + rise, step.Temperatures[i], 8);
+                    Assert.Equal(1e-3 * rise * m.Nodes[i].Y, step.Deformations[2 * i + 1], 8);
+                }
+            }
+        }
+
+        [Fact]
+        public void ManyRepetitionsKeepTheCornersOnly()
+        {
+            var m = Meshed(2, Rect(0, 0, 12, 6));
+            m.ResultMemory = 0; // room for 50 moments
+            m.Curves = new[] { new TimeCurve("on and off", 1, new[] { (0.0, 1.0), (0.5, 1.0), (0.5, 0.0) }) };
+            m.Conditions = new[] { On(0, ConditionKind.Support, 1, 1), On(2, ConditionKind.Pressure, 1) with { Curve = 1 } };
+            m.AnalysisTime = 12;
+            m.Analyse();
+            Assert.Equal(4 * 12, m.TimeSteps.Length);
+            Assert.All(m.TimeSteps, s => Assert.Equal(0, s.Time * 2 % 1, 6));
+            m.AnalysisTime = 13;
+            Assert.Throws<InvalidOperationException>(() => m.Analyse());
+        }
+
+        [Fact]
+        public void TimeCurvesAreSavedAndReplaced()
+        {
+            var m = Meshed(2, Rect(0, 0, 10, 10));
+            m.Curves = new[] { Pulses, TimeCurve.Sine("day", 24) };
+            m.Conditions = new[] { On(0, ConditionKind.Force, 1, 2) with { Curve = 2 }, On(1, ConditionKind.Pressure, 3) with { Curve = 1 }, On(2, ConditionKind.Pressure, 4) };
+            var text = new StringWriter();
+            m.Write(text);
+            var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal(m.Conditions, back.Conditions);
+            Assert.Equal(m.Curves.Select(c => (c.Name, c.Period)), back.Curves.Select(c => (c.Name, c.Period)));
+            for (int i = 0; i < 2; i++) Assert.Equal(m.Curves[i].Points, back.Curves[i].Points);
+
+            back.SetCurves(new[] { (-1, Pulses with { Name = "new" }), (1, back.Curves[1]) }); // the first one is deleted
+            Assert.Equal(new[] { 2, 0, 0 }, back.Conditions.Select(c => c.Curve));
+        }
+
         [Fact]
         public void ElementTypeAndWheelsAreSaved()
         {

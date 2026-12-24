@@ -98,6 +98,16 @@ namespace FEMaster.Form
                 }) g.DrawPolygon(pen, t);
         });
 
+        public static Bitmap Curve(int size) => Draw(size, g =>
+        {
+            using (var axes = new Pen(Theme.Dim, 1.5f))
+            using (var line = new Pen(Theme.Highlight, 2.4f))
+            {
+                g.DrawLines(axes, Points(4, 4, 4, 28, 29, 28));
+                g.DrawCurve(line, Points(5, 17, 10, 8, 16, 16, 22, 24, 28, 14));
+            }
+        });
+
         public static Bitmap Snap(int size) => Draw(size, g =>
         {
             using (var pen = new Pen(Theme.Dim, 1))
