@@ -192,12 +192,16 @@ namespace FEMaster.Core
             var relaxation = Materials.Select(m => m.Relaxation).Append(Array.Empty<PronyTerm>()).ToArray(); // the last one is for the bonds, which stay as they are
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
             var thermal = Materials.Select(m => m.Thermal).Append(default).ToArray();
+            // what yields remembers its strains itself, without the plastic ones
+            PronyTerm[] TermsOf(Part part) => part is YieldingPart ? Array.Empty<PronyTerm>() : relaxation[part.Material];
             foreach (var part in parts)
             {
                 int size = part.Nodes.Length * 2 + (part.Expansion != null ? 3 : 0);
                 part.Present = new double[size];
                 part.Effective = new double[size];
-                part.Memory = relaxation[part.Material].Select(_ => new double[size]).ToArray();
+                part.Memory = TermsOf(part).Select(_ => new double[size]).ToArray();
+                if (part is YieldingPart own)
+                    foreach (var point in own.Points) point.Memory = relaxation[part.Material].Select(_ => new double[4]).ToArray();
             }
 
             // a load curve that nothing follows must not make steps
@@ -214,7 +218,7 @@ namespace FEMaster.Core
             double[] OwnSteps(int s) => parts.Select(part =>
             {
                 if (relaxation[part.Material].Length == 0 || steps[s].Step == 0) return steps[s].Step;
-                int corners = part.IsSide ? 2 : 3;
+                int corners = part.IsSide ? 2 : part is YieldingPart && !QuadraticElements ? part.Nodes.Length : 3;
                 double mean = 0;
                 for (int i = 0; i < corners; i++)
                 {
@@ -275,7 +279,7 @@ namespace FEMaster.Core
                 for (int p = 0; p < parts.Count; p++)
                 {
                     var part = parts[p];
-                    var terms = relaxation[part.Material];
+                    var terms = TermsOf(part);
                     int dofs = part.Nodes.Length * 2;
                     Array.Clear(part.Effective);
                     for (int k = 0; k < terms.Length; k++)
@@ -305,13 +309,22 @@ namespace FEMaster.Core
                 if (solver == null) u = solvers[Key(s)](right, moves);
                 else
                 {
+                    double[] scale = Scale(s);
+                    var felts = parts.Select((part, p) => part is YieldingPart ? relaxation[part.Material].Select(t => t.Share * Felt(t, ownSteps[p])).ToArray() : null).ToArray();
+                    for (int p = 0; p < parts.Count; p++)
+                    {
+                        if (parts[p] is not YieldingPart part || felts[p].Length == 0) continue;
+                        part.Scale = scale[p];
+                        var fades = relaxation[part.Material].Select(t => Math.Exp(-ownSteps[p] / t.Time)).ToArray();
+                        foreach (var point in part.Points) point.StartStep(held[part.Material], fades, felts[p], scale[p]);
+                    }
                     double longest = steps[s].Step == 0 ? 0.1 : 1; // sudden changes are followed in ten steps or more
                     bool isHeavy = actingOn.TryGetValue(Lasting, out var lasting) && acting.Count > 1 && lasting.Loads.Any(f => f != 0);
                     if (s == 0 && (isHeavy || contacts.Any(c => c.HasOverlap)))
                     {
                         // overlaps and the weight are there before the loads
                         if (isHeavy) before = lasting.Loads;
-                        if (solver.Advance(before, new double[free.Length], Scale(s), solvers[Key(s)], longest) < 1)
+                        if (solver.Advance(before, new double[free.Length], scale, solvers[Key(s)], longest) < 1)
                             throw new InvalidOperationException(contacts.Any(c => c.HasOverlap) ? "The body cannot carry the overlap of its parts" + (isHeavy ? " and its own weight." : ".") : "The body cannot carry its own weight.");
                     }
                     foreach (var contact in contacts) contact.IsFitted = true;
@@ -324,8 +337,11 @@ namespace FEMaster.Core
                             point.Free = expansion * (point.At.P * At(0) + point.At.Q * At(1) + point.At.R * At(2) - InitialTemperature);
                         }
                     }
-                    borne = solver.Advance(right, moves, Scale(s), solvers[Key(s)], longest);
+                    borne = solver.Advance(right, moves, scale, solvers[Key(s)], longest);
                     u = solver.Displacements;
+                    for (int p = 0; p < parts.Count; p++)
+                        if (parts[p] is YieldingPart part)
+                            foreach (var point in part.Points) point.EndStep(felts[p]);
                     if (borne < 1)
                     {
                         string what = contacts.Count > 0 ? "The body fails, or a part of it comes loose," : "The body fails";
@@ -340,11 +356,11 @@ namespace FEMaster.Core
                 for (int p = 0; p < parts.Count; p++)
                 {
                     var part = parts[p];
-                    var terms = relaxation[part.Material];
+                    var terms = TermsOf(part);
                     for (int i = 0; i < part.Nodes.Length * 2; i++)
                     {
                         double now = part.Present[i] = u[part.Nodes[i / 2] * 2 + i % 2];
-                        part.Effective[i] = held[part.Material] * now;
+                        part.Effective[i] = (part is YieldingPart own ? own.Scale : held[part.Material]) * now;
                     }
                     for (int k = 0; k < terms.Length; k++)
                     {

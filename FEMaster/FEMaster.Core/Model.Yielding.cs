@@ -15,6 +15,7 @@ namespace FEMaster.Core
         {
             public readonly double[] Forces; // what the elastic forces are too large by
             public readonly double[] Tangent, Symmetric;
+            public double Scale = 1; // what its stiffness is multiplied by in this step
             public bool Yields; // or opens, or slips: it is not elastic at the moment
             public bool IsOnPath; // the end depends on the way there
             public double Drag; // resists every move away from From, as a share of the elastic stiffness
@@ -46,6 +47,7 @@ namespace FEMaster.Core
                         Symmetric[i] += Drag * Stiffness[i];
                     }
                 }
+                if (Scale != 1) for (int i = 0; i < n; i++) Forces[i] *= Scale; // the matrices are scaled by the solver
                 // keeps the matrix away from 0 where everything yields; it only leads the solver
                 for (int i = 0; i < Symmetric.Length; i++) Symmetric[i] += 1e-4 * (Stiffness[i] - Symmetric[i]);
             }
@@ -191,6 +193,34 @@ namespace FEMaster.Core
             public double Volume, FreeBefore, Free;
             public readonly double[] Plastic = new double[5], Next = new double[5]; // strain and its accumulated length: at the last solved load, and tried
             public readonly double[] Stress = new double[4], Strain = new double[4];
+
+            // Relaxation: the stress is the elastic one for Scale x the elastic strain, plus that for the strains of the past.
+            public double[][] Memory; // one strain for each term
+            public readonly double[] PastBefore = new double[4], Past = new double[4]; // divided by Scale, at the start and at the end of a step
+
+            private double Lasting(int i) => Strain[i] - Plastic[i] - (i == 2 ? 0 : FreeBefore);
+
+            /// <param name="fades">What is left of each term after the step.</param>
+            /// <param name="felt">Share of the stiffness of each term that a change during the step still has at its end.</param>
+            public void StartStep(double held, double[] fades, double[] felt, double scale)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    double strain = Lasting(i);
+                    (PastBefore[i], Past[i]) = ((held / scale - 1) * strain, 0);
+                    for (int k = 0; k < Memory.Length; k++)
+                    {
+                        PastBefore[i] += Memory[k][i] / scale;
+                        Past[i] += (Memory[k][i] = fades[k] * Memory[k][i] - felt[k] * strain) / scale;
+                    }
+                }
+            }
+
+            public void EndStep(double[] felt)
+            {
+                for (int k = 0; k < Memory.Length; k++)
+                    for (int i = 0; i < 4; i++) Memory[k][i] += felt[k] * Lasting(i);
+            }
         }
 
         // An element whose material yields. Neighbours with constant strain share one change of volume (F-bar patch):
@@ -224,7 +254,8 @@ namespace FEMaster.Core
             protected override void Find(double[] u, double share)
             {
                 int n = Nodes.Length * 2;
-                Span<double> strain = stackalloc double[4], tangent = stackalloc double[16], symmetric = stackalloc double[16];
+                var law = Law with { Left = Scale };
+                Span<double> strain = stackalloc double[4], past = stackalloc double[4], tangent = stackalloc double[16], symmetric = stackalloc double[16];
                 foreach (var point in Points)
                 {
                     strain.Clear();
@@ -232,9 +263,9 @@ namespace FEMaster.Core
                         for (int c = 0; c < n; c++) strain[i] += point.B[i * n + c] * u[Nodes[c / 2] * 2 + c % 2];
                     strain.CopyTo(point.Strain);
                     double free = point.FreeBefore + share * (point.Free - point.FreeBefore);
-                    for (int i = 0; i < 4; i++) if (i != 2) strain[i] -= free;
+                    for (int i = 0; i < 4; i++) strain[i] += past[i] = point.PastBefore[i] + share * (point.Past[i] - point.PastBefore[i]) - (i == 2 ? 0 : free);
                     point.Plastic.CopyTo(point.Next, 0);
-                    Yields |= Law.Stress(strain, point.Next, point.Stress, tangent, symmetric);
+                    Yields |= law.Stress(strain, point.Next, point.Stress, tangent, symmetric);
                     for (int i = 0; i < 4; i++)
                     {
                         double less = -point.Stress[i];
@@ -243,7 +274,8 @@ namespace FEMaster.Core
                     }
                     AddStiffness(Tangent, point, tangent);
                     AddStiffness(Symmetric, point, symmetric);
-                    point.Strain[3] = strain[3] + free;
+                    point.Strain[3] = strain[3] - past[3];
+                    for (int i = 0; i < 4; i++) point.Stress[i] *= Scale;
                 }
                 IsOnPath = Yields;
             }

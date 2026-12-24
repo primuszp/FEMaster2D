@@ -25,7 +25,6 @@ namespace FEMaster.Core
             if (YieldStress > 0 && (Cohesion > 0 || Friction > 0))
                 throw new InvalidOperationException("Give either a yield stress (metals), or cohesion and friction angle (soils, concrete), not both.");
             if (Hardening > 0 && !(YieldStress > 0)) throw new InvalidOperationException("Hardening needs a yield stress.");
-            if (material.Relaxation.Length > 0) throw new InvalidOperationException("One material cannot have both relaxation terms and yielding.");
             if (material.PoissonRatio == 0.5) throw new InvalidOperationException("A material that yields needs a Poisson's ratio below 0.5.");
             if (type == ProblemTypes.PlaneStress && IsSet && YieldStress == 0 && Cohesion == 0)
                 throw new InvalidOperationException("Without cohesion a plate in plane stress has no strength.");
@@ -41,11 +40,15 @@ namespace FEMaster.Core
         private readonly double g, bulk, eta, swell, strength, growth;
         private readonly bool planeStress;
 
+        /// <summary>Share of the elastic stiffness that is left; the stresses are given as if it were all there, so divided by this.</summary>
+        public double Left { get; init; }
+
         /// <summary>The elastic 4x4 matrix; in plane stress the last row and column are 0.</summary>
         public readonly double[] Elastic;
 
         public YieldLaw(Material m, ProblemTypes type)
         {
+            Left = 1;
             planeStress = type == ProblemTypes.PlaneStress;
             g = m.YoungModulus / (2 * (1 + m.PoissonRatio));
             bulk = m.YoungModulus / (3 * (1 - 2 * m.PoissonRatio));
@@ -132,7 +135,7 @@ namespace FEMaster.Core
             double volume = s[0] + s[1] + s[3], p = bulk * volume;
             for (int i = 0; i < 4; i++) s[i] = i == 2 ? g * s[i] : 2 * g * (s[i] - volume / 3);
             double size = Math.Sqrt((s[0] * s[0] + s[1] * s[1] + s[3] * s[3]) / 2 + s[2] * s[2]);
-            double limit = strength + growth * plastic[4], over = size + eta * p - limit;
+            double limit = (strength + growth * plastic[4]) / Left, over = size + eta * p - limit;
 
             if (!(over > 1e-13 * (size + limit)))
             {
@@ -142,7 +145,7 @@ namespace FEMaster.Core
                 return false;
             }
 
-            double stiffness = g + bulk * eta * swell + growth / Math.Sqrt(3), flow = over / stiffness;
+            double stiffness = g + bulk * eta * swell + growth / Left / Math.Sqrt(3), flow = over / stiffness;
             double left = 1 - g * flow / size, pressure = p - bulk * swell * flow;
             if (left < 0) // beyond the tip of the cone: pulled apart
             {
