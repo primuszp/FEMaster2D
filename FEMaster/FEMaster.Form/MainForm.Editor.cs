@@ -169,16 +169,9 @@ namespace FEMaster.Form
             using (var dialog = new SaveFileDialog { Filter = "CSV Files (*.csv)|*.csv", DefaultExt = "csv", FileName = $"{Path.GetFileNameWithoutExtension(fileName ?? "model")}-{name}.csv" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                try
-                {
-                    // Excel needs the mark at the start to read the Greek letters
-                    using (var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true))) write(writer);
+                // Excel needs the mark at the start to read the Greek letters
+                if (TryWrite(() => { using (var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true))) write(writer); }))
                     statusLabel.Text = "Saved " + Path.GetFileName(dialog.FileName);
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    MessageBox.Show(ex.Message, "Save Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
             }
         }
 
@@ -508,19 +501,26 @@ namespace FEMaster.Form
                 }
             }
 
+            if (!TryWrite(() => model.Save(path))) return false;
+            fileName = path;
+            editor.MarkSaved();
+            statusLabel.Text = "Saved";
+            return true;
+        }
+
+        // Tells the user if the file cannot be written.
+        private static bool TryWrite(Action write)
+        {
             try
             {
-                model.Save(path);
+                write();
+                return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 MessageBox.Show(ex.Message, "Save Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
-            fileName = path;
-            editor.MarkSaved();
-            statusLabel.Text = "Saved";
-            return true;
         }
 
         /// <summary>Offers to save unsaved changes. False means the user wants to stay.</summary>

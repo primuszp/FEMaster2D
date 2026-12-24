@@ -1,158 +1,63 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
-using FEMaster.Form.Drawing;
 
 namespace FEMaster.Form.Controls
 {
+    /// <summary>The drawing area: zooms with the wheel, moves with the right button.</summary>
     public sealed partial class Viewport : UserControl
     {
-        #region Members
+        private Point mouse;
 
-        private double tx, ty;
-        private double zoom = 1;
-        private PointF mouseLocation;
+        /// <summary>Pixels for each unit of the model.</summary>
+        public double Zoom { get; set; } = 1;
 
-        #endregion
-
-        #region Properties
-
-        public double Zoom
-        {
-            get => zoom;
-            set => zoom = value;
-        }
-
-        public double TranslateX
-        {
-            get => tx;
-            set => tx = value;
-        }
-
-        public double TranslateY
-        {
-            get => ty;
-            set => ty = value;
-        }
-
-        public Point2D WorldPosition { get; private set; }
-
-        #endregion
-
-        #region Constructors
+        public double TranslateX { get; set; }
+        public double TranslateY { get; set; }
 
         public Viewport()
         {
             InitializeComponent();
-            Cursor = Cursors.Cross;
             BackColor = Theme.Canvas;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        }
-
-        #endregion
-
-        #region Mouse Events
-
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            base.OnMouseUp(e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            {
-                mouseLocation = new Point(e.X, e.Y);
-            }
+            mouse = e.Location;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (e.Button == MouseButtons.Right)
             {
-                if (e.Button == MouseButtons.Right)
-                {
-                    tx += mouseLocation.X - e.X;
-                    ty += mouseLocation.Y - e.Y;
-
-                    Invalidate();
-                }
-                mouseLocation = new PointF(e.X, e.Y);
-                WorldPosition = ScreenToWorld(mouseLocation);
+                TranslateX += mouse.X - e.X;
+                TranslateY += mouse.Y - e.Y;
+                Invalidate();
             }
+            mouse = e.Location;
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-
-            var before = ScreenToWorld(e.Location);
-
-            double previousZoom = zoom;
-            if (e.Delta > 0)
-                SetZoom(true);
-            else if (e.Delta < 0)
-                SetZoom(false);
-
-            if (Math.Abs(previousZoom - zoom) < double.Epsilon)
-                return;
+            double zoom = Zoom * (e.Delta > 0 ? 1.1 : 0.9);
+            if (e.Delta == 0 || zoom < 0.0005 || zoom > 2000) return;
 
             // Keep the world point under the mouse stable while zooming.
-            tx = before.X * zoom - e.X;
-            ty = (Height - before.Y) * zoom - e.Y;
-
+            var (x, y) = ScreenToWorld(e.Location);
+            Zoom = zoom;
+            TranslateX = x * zoom - e.X;
+            TranslateY = (Height - y) * zoom - e.Y;
             Invalidate();
         }
 
-        #endregion
+        public PointF WorldToScreen((double X, double Y) point)
+            => new PointF((float)(point.X * Zoom - TranslateX), (float)((Height - point.Y) * Zoom - TranslateY));
 
-        #region Methods
-
-        /// <summary>
-        /// Projects a 2D point from object space into screen space. 
-        /// </summary>
-        public PointF WorldToScreen(Point2D point)
-        {
-            return new PointF((float)(point.X * zoom - tx), (float)((Height - point.Y) * zoom - ty));
-        }
-
-        /// <summary>
-        /// Converts a screen space point (x, y) into a corresponding point in world space.
-        /// </summary>
-        public Point2D ScreenToWorld(PointF point)
-        {
-            return ScreenToWorld(point.X, point.Y);
-        }
-
-        /// <summary>
-        /// Converts a screen space point (x, y) into a corresponding point in world space.
-        /// </summary>
-        public Point2D ScreenToWorld(double x, double y)
-        {
-            return new Point2D((x + tx) / zoom, (Height * zoom - y - ty) / zoom);
-        }
-
-        public void ZoomIn()
-        {
-            SetZoom(true);
-        }
-
-        public void ZoomOut()
-        {
-            SetZoom(false);
-        }
-
-        private double SetZoom(bool zoomIn, double delta = 0.1d)
-        {
-            double scale = zoomIn ? Zoom * (1.0d + delta) : Zoom * (1.0d - delta);
-
-            if (0.0005 <= scale && scale <= 2000)
-            {
-                Zoom = scale;
-            }
-            return Zoom;
-        }
-
-        #endregion
+        public (double X, double Y) ScreenToWorld(PointF point)
+            => ((point.X + TranslateX) / Zoom, (Height * Zoom - point.Y - TranslateY) / Zoom);
     }
 }

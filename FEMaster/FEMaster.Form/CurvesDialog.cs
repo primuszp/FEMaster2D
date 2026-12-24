@@ -32,16 +32,11 @@ namespace FEMaster.Form
         private CurvesDialog(TimeCurve[] present)
         {
             curves = present.Select((c, i) => (i, c)).ToList();
-            Font = new Font("Segoe UI", 9);
+            Theme.Dialog(this);
             Text = "Time curves";
-            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Panel;
-            ForeColor = Theme.Text;
             ClientSize = new Size(LogicalToDeviceUnits(760), LogicalToDeviceUnits(500));
             MinimumSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(420));
             Padding = new Padding(LogicalToDeviceUnits(12));
-            Theme.DarkTitleBar(this);
 
             list = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Curves" };
             list.SelectedIndexChanged += (s, e) => { if (!isShowing) ShowCurve(); };

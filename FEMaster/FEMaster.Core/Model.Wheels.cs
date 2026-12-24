@@ -111,20 +111,16 @@ namespace FEMaster.Core
             {
                 int found = -1;
                 double best = -1e-6;
-                var weights = new double[3];
-                var p = new Node(0, x, y);
+                double[] weights = new double[3], here = new double[3];
                 foreach (int i in grid[Row(y) * cells + Column(x)] ?? new List<int>())
                 {
-                    var e = model.Elements[i];
                     if (layer != null && model.MaterialOf(i) != layer) continue;
-                    Node a = model.Nodes[e.Node1 - 1], b = model.Nodes[e.Node2 - 1], c = model.Nodes[e.Node3 - 1];
-                    double det = CsTriangle.SignedDoubleArea(a, b, c);
-                    double wa = CsTriangle.SignedDoubleArea(p, b, c) / det, wb = CsTriangle.SignedDoubleArea(a, p, c) / det, wc = 1 - wa - wb;
-                    double inside = Math.Min(wa, Math.Min(wb, wc));
+                    model.Weights(i, x, y, here);
+                    double inside = Math.Min(here[0], Math.Min(here[1], here[2]));
                     if (inside < best) continue;
                     best = inside;
                     found = i;
-                    (weights[0], weights[1], weights[2]) = (wa, wb, wc);
+                    here.CopyTo(weights, 0);
                 }
                 return found >= 0 ? (found, weights) : throw new InvalidOperationException(
                     "A second wheel needs level layers without holes, from the axis to beyond the second wheel.");

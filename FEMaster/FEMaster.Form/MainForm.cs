@@ -39,20 +39,11 @@ namespace FEMaster.Form
 
                 if (dialog.ShowDialog() != DialogResult.OK) return;
 
+                var format = dialog.FilterIndex switch { 1 => ImageFormat.Png, 2 => ImageFormat.Jpeg, 4 => ImageFormat.Tiff, _ => ImageFormat.Bmp };
                 using (var bmp = new System.Drawing.Bitmap(viewport.Width, viewport.Height))
                 {
-                    viewport.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, viewport.Width, viewport.Height));
-
-                    ImageFormat format = ImageFormat.Bmp;
-                    switch (dialog.FilterIndex)
-                    {
-                        case 1: format = ImageFormat.Png; break;
-                        case 2: format = ImageFormat.Jpeg; break;
-                        case 3: format = ImageFormat.Bmp; break;
-                        case 4: format = ImageFormat.Tiff; break;
-                    }
-
-                    bmp.Save(dialog.FileName, format);
+                    viewport.DrawToBitmap(bmp, viewport.ClientRectangle);
+                    TryWrite(() => { using (var file = File.Create(dialog.FileName)) bmp.Save(file, format); });
                 }
             }
         }
@@ -116,15 +107,7 @@ namespace FEMaster.Form
 
         private void OnRefineMeshClick(object sender, EventArgs e)
         {
-            editTool.Try(() => editor.Apply(m =>
-            {
-                var refined = MeshRefiner.Refine(m);
-                m.Nodes = refined.Nodes;
-                m.Elements = refined.Elements;
-                m.Supports = refined.Supports;
-                m.MeshSize = refined.MeshSize;
-                m.MeshGrowth = refined.MeshGrowth;
-            }));
+            editTool.Try(editor.RefineMesh);
         }
 
         private void OnDefZoomClick(object sender, EventArgs e)

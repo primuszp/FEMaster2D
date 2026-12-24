@@ -44,7 +44,7 @@ namespace FEMaster.Tests
 
         private MouseEventArgs At(double x, double y, int clicks = 1)
         {
-            var p = Point.Round(viewport.WorldToScreen(new Point2D(x, y)));
+            var p = Point.Round(viewport.WorldToScreen((x, y)));
             return new MouseEventArgs(MouseButtons.Left, clicks, p.X, p.Y, 0);
         }
 
@@ -226,7 +226,7 @@ namespace FEMaster.Tests
             editor.Apply(MeshGenerator.Generate);
             using (var bitmap = Paint())
             {
-                Color At2(double x) { var p = Point.Round(viewport.WorldToScreen(new Point2D(x, 25))); return bitmap.GetPixel(p.X, p.Y); }
+                Color At2(double x) { var p = Point.Round(viewport.WorldToScreen((x, 25))); return bitmap.GetPixel(p.X, p.Y); }
                 Assert.Contains(Enumerable.Range(0, 40).Select(i => At2(15 + i * 0.2).ToArgb()), c => c == Color.FromArgb(122, 92, 62).ToArgb());
                 Assert.DoesNotContain(Enumerable.Range(0, 40).Select(i => At2(70 + i * 0.2).ToArgb()), c => c == Color.FromArgb(122, 92, 62).ToArgb());
             }
@@ -440,7 +440,8 @@ namespace FEMaster.Tests
         public void LargeMeshIsPaintedOnceAndThenCopied()
         {
             var m = Model.Load(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Samples", "plhole.fem")), e => throw e);
-            m = MeshRefiner.Refine(MeshRefiner.Refine(m));
+            MeshRefiner.Refine(m);
+            MeshRefiner.Refine(m);
             m.Analyse();
             editor.Open(m);
             mesh.ShowResult = ResultType.VonMises;

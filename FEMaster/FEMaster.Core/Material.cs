@@ -24,30 +24,24 @@ namespace FEMaster.Core
     /// A horizontal layer with its own material, from Top down to the next layer.
     /// The material of the project fills what is above the first layer.
     /// </summary>
-    public sealed record Layer(double Top, double YoungModulus, double PoissonRatio, double MeshSize = 0)
-        : Material(YoungModulus, PoissonRatio, MeshSize)
+    public sealed record Layer : Material
     {
-        public Layer(double top, Material m) : this(top, m.YoungModulus, m.PoissonRatio, m.MeshSize)
-        {
-            Relaxation = m.Relaxation;
-            Thermal = m.Thermal;
-            Bond = m.Bond;
-            Density = m.Density;
-        }
+        public double Top { get; init; }
+
+        public Layer(double top, double youngModulus, double poissonRatio, double meshSize = 0) : base(youngModulus, poissonRatio, meshSize) => Top = top;
+
+        public Layer(double top, Material material) : base(material) => Top = top;
     }
 
     /// <summary>An outline that is filled with its own material, instead of the project material or a hole.</summary>
-    /// <param name="Contour">Index of the outline.</param>
-    public sealed record Region(int Contour, double YoungModulus, double PoissonRatio, double MeshSize = 0)
-        : Material(YoungModulus, PoissonRatio, MeshSize)
+    public sealed record Region : Material
     {
-        public Region(int contour, Material m) : this(contour, m.YoungModulus, m.PoissonRatio, m.MeshSize)
-        {
-            Relaxation = m.Relaxation;
-            Thermal = m.Thermal;
-            Bond = m.Bond;
-            Density = m.Density;
-        }
+        /// <summary>Index of the outline.</summary>
+        public int Contour { get; init; }
+
+        public Region(int contour, double youngModulus, double poissonRatio, double meshSize = 0) : base(youngModulus, poissonRatio, meshSize) => Contour = contour;
+
+        public Region(int contour, Material material) : base(material) => Contour = contour;
     }
 
     /// <summary>

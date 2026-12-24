@@ -1,57 +1,23 @@
-﻿using System;
 using System.Drawing;
+using System.Windows.Forms;
 
 namespace FEMaster.Form.Drawing
 {
+    /// <summary>A part of the <see cref="Scene"/>: it draws itself and may follow the mouse.</summary>
     public abstract class Drawable
     {
-        #region Properties
+        internal Scene Scene { get; set; }
 
-        public Guid Id { get; internal set; }
+        public abstract void Draw(Canvas canvas);
 
-        public Drawable Parent { get; internal set; }
+        public virtual void OnMouseMove(MouseEventArgs args) { }
 
-        protected DrawableTraits DrawableTraits { get; private set; }
+        public virtual void OnMouseButtonDown(MouseEventArgs args) { }
 
-        #endregion
+        public virtual void OnMouseButtonUp(MouseEventArgs args) { }
 
-        #region Constructors
+        protected void Invalidate() => Scene?.Invalidate();
 
-        protected Drawable()
-        {
-            Id = Guid.NewGuid();
-            DrawableTraits = new DrawableTraits();
-        }
-
-        #endregion
-
-        #region Methods
-
-        public virtual void Draw(Canvas canvas)
-        {
-            canvas.GraphicsPipeline(TargetSpace.WorldSpace);
-        }
-
-        public virtual void SetAttributes(DrawableTraits traits)
-        {
-            DrawableTraits = traits;
-        }
-
-        public virtual void Invalidate()
-        {
-            Parent?.Invalidate();
-        }
-
-        public virtual void Invalidate(Rectangle rectangle)
-        {
-            Parent?.Invalidate(rectangle);
-        }
-
-        public virtual void ForEach(Action<Drawable> action)
-        {
-            action(this);
-        }
-
-        #endregion
+        protected void Invalidate(Rectangle rectangle) => Scene?.Invalidate(rectangle);
     }
 }

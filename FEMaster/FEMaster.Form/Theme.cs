@@ -45,6 +45,17 @@ namespace FEMaster.Form
             };
         }
 
+        /// <summary>Colors and buttons that all dialogs have in common.</summary>
+        public static void Dialog(System.Windows.Forms.Form form)
+        {
+            form.Font = new Font("Segoe UI", 9);
+            form.MinimizeBox = form.MaximizeBox = form.ShowInTaskbar = false;
+            form.StartPosition = FormStartPosition.CenterParent;
+            form.BackColor = Panel;
+            form.ForeColor = Text;
+            DarkTitleBar(form);
+        }
+
         public static void Apply(PropertyGrid grid)
         {
             grid.BackColor = grid.HelpBackColor = grid.ViewBackColor = Panel;

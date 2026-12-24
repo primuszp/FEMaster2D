@@ -29,16 +29,11 @@ namespace FEMaster.Form
         public PavementDialog(Pavement present, int asphaltLayers)
         {
             var start = present ?? Example;
-            Font = new Font("Segoe UI", 9);
+            Theme.Dialog(this);
             Text = present == null ? "New pavement" : "Pavement";
-            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Panel;
-            ForeColor = Theme.Text;
             ClientSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(600));
             MinimumSize = new Size(LogicalToDeviceUnits(560), LogicalToDeviceUnits(460));
             Padding = new Padding(LogicalToDeviceUnits(12));
-            Theme.DarkTitleBar(this);
 
             foreach (string column in new[] { "Layer", "Thickness", "Young's modulus", "Poisson's ratio", "Bond to the layer above" }) grid.Columns.Add(column, column);
             foreach (DataGridViewColumn c in grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;

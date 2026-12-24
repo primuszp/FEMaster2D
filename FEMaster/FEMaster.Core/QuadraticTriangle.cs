@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace FEMaster.Core
 {
@@ -8,9 +9,10 @@ namespace FEMaster.Core
     /// </summary>
     internal readonly ref struct QuadraticTriangle
     {
-        // Points (1 - 2a, a, a) and their permutations; exact for polynomials of degree 4.
-        public static readonly (double A, double Weight)[] Gauss =
-            { (0.445948490915965, 0.223381589678011), (0.091576213509771, 0.109951743655322) };
+        /// <summary>Area coordinates and weights of the integration points; exact for polynomials of degree 4.</summary>
+        public static readonly (double P, double Q, double R, double Weight)[] Gauss =
+            new[] { (A: 0.445948490915965, Weight: 0.223381589678011), (A: 0.091576213509771, Weight: 0.109951743655322) }
+                .SelectMany(g => new[] { (1 - 2 * g.A, g.A, g.A, g.Weight), (g.A, 1 - 2 * g.A, g.A, g.Weight), (g.A, g.A, 1 - 2 * g.A, g.Weight) }).ToArray();
 
         private readonly double b1, b2, b3, c1, c2, c3, x1, x2, x3, area, thickness;
         private readonly bool axisymmetric;
@@ -48,22 +50,19 @@ namespace FEMaster.Core
         {
             Span<double> dx = stackalloc double[6], dy = stackalloc double[6], h = stackalloc double[6];
             ke.Clear();
-            foreach (var (a, weight) in Gauss)
+            foreach (var (p, q, r, weight) in Gauss)
             {
-                for (int k = 0; k < 3; k++)
+                double radius = Shape(p, q, r, dx, dy, h);
+                double volume = weight * area * (axisymmetric ? 2 * Math.PI * radius : thickness);
+                for (int i = 0; i < 6; i++)
                 {
-                    double radius = Shape(k == 0 ? 1 - 2 * a : a, k == 1 ? 1 - 2 * a : a, k == 2 ? 1 - 2 * a : a, dx, dy, h);
-                    double volume = weight * area * (axisymmetric ? 2 * Math.PI * radius : thickness);
-                    for (int i = 0; i < 6; i++)
+                    for (int j = 0; j < 6; j++)
                     {
-                        for (int j = 0; j < 6; j++)
-                        {
-                            int at = 24 * i + 2 * j;
-                            ke[at]      += volume * ((dx[i] * dx[j] + h[i] * h[j]) * d.D11 + (dx[i] * h[j] + h[i] * dx[j]) * d.D12 + dy[i] * dy[j] * d.D33);
-                            ke[at + 1]  += volume * ((dx[i] + h[i]) * dy[j] * d.D12 + dy[i] * dx[j] * d.D33);
-                            ke[at + 12] += volume * (dy[i] * (dx[j] + h[j]) * d.D12 + dx[i] * dy[j] * d.D33);
-                            ke[at + 13] += volume * (dy[i] * dy[j] * d.D11 + dx[i] * dx[j] * d.D33);
-                        }
+                        int at = 24 * i + 2 * j;
+                        ke[at]      += volume * ((dx[i] * dx[j] + h[i] * h[j]) * d.D11 + (dx[i] * h[j] + h[i] * dx[j]) * d.D12 + dy[i] * dy[j] * d.D33);
+                        ke[at + 1]  += volume * ((dx[i] + h[i]) * dy[j] * d.D12 + dy[i] * dx[j] * d.D33);
+                        ke[at + 12] += volume * (dy[i] * (dx[j] + h[j]) * d.D12 + dx[i] * dy[j] * d.D33);
+                        ke[at + 13] += volume * (dy[i] * dy[j] * d.D11 + dx[i] * dx[j] * d.D33);
                     }
                 }
             }
@@ -74,20 +73,17 @@ namespace FEMaster.Core
         {
             Span<double> dx = stackalloc double[6], dy = stackalloc double[6], h = stackalloc double[6];
             matrix.Clear();
-            foreach (var (a, weight) in Gauss)
+            foreach (var (p, q, r, weight) in Gauss)
             {
-                for (int k = 0; k < 3; k++)
+                double radius = Shape(p, q, r, dx, dy, h);
+                double force = weight * area * (axisymmetric ? 2 * Math.PI * radius : thickness) * d.Hindered;
+                for (int i = 0; i < 6; i++)
                 {
-                    double radius = Shape(k == 0 ? 1 - 2 * a : a, k == 1 ? 1 - 2 * a : a, k == 2 ? 1 - 2 * a : a, dx, dy, h);
-                    double force = weight * area * (axisymmetric ? 2 * Math.PI * radius : thickness) * d.Hindered;
-                    for (int i = 0; i < 6; i++)
+                    for (int corner = 0; corner < 3; corner++)
                     {
-                        for (int corner = 0; corner < 3; corner++)
-                        {
-                            double share = force * (corner == k ? 1 - 2 * a : a);
-                            matrix[6 * i + corner] += share * (dx[i] + h[i]);
-                            matrix[6 * i + 3 + corner] += share * dy[i];
-                        }
+                        double share = force * (corner == 0 ? p : corner == 1 ? q : r);
+                        matrix[6 * i + corner] += share * (dx[i] + h[i]);
+                        matrix[6 * i + 3 + corner] += share * dy[i];
                     }
                 }
             }

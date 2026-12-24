@@ -59,7 +59,7 @@ namespace FEMaster.Form.Drawing
 
         public override void Draw(Canvas canvas)
         {
-            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 0, g =>
+            canvas.Add(0, g =>
             {
                 if (canvas.ViewSize.Width < 1 || canvas.ViewSize.Height < 1) return;
 
@@ -128,7 +128,7 @@ namespace FEMaster.Form.Drawing
             for (int i = 0; i < points.Length; i++)
             {
                 var node = model.Nodes[model.Split?.OriginOf(i) ?? i];
-                points[i] = canvas.WorldToScreen(new Point2D(node.X + model.GetDeformationX(i) * zoom, node.Y + model.GetDeformationY(i) * zoom));
+                points[i] = canvas.WorldToScreen((node.X + model.GetDeformationX(i) * zoom, node.Y + model.GetDeformationY(i) * zoom));
             }
             return points;
         }
