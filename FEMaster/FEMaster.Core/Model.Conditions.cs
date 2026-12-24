@@ -64,10 +64,13 @@ namespace FEMaster.Core
             (double X, double Y)[] outline, int first, int count, List<(int A, int B, int Apex)> boundary)
         {
             var found = new List<(int A, int B, int Apex)>();
-            for (int i = first; i < first + count; i++)
+            // Other outlines may touch this one and bury a part of its edges, where nothing can act.
+            var edges = Enumerable.Range(first, count).Select(i => (A: outline[i % outline.Length], B: outline[(i + 1) % outline.Length]))
+                .SelectMany(e => IsMeshGenerated ? FreeParts(e.A, e.B) : new[] { e }).ToList();
+            if (edges.Count == 0) throw new InvalidOperationException(
+                "A support, load or temperature is on an edge that has material on both sides, or none. Remove it from the list.");
+            foreach (var (p, q) in edges)
             {
-                var p = outline[i % outline.Length];
-                var q = outline[(i + 1) % outline.Length];
                 Node a = new Node(0, p.X, p.Y), b = new Node(0, q.X, q.Y);
                 double covered = 0;
                 foreach (var e in boundary)
@@ -190,7 +193,7 @@ namespace FEMaster.Core
 
                     int[] side = mesh.Side(a, b);
                     var ke = new double[side.Length * side.Length * 4];
-                    int material = LayerAt((p.Y + q.Y + inside.Y) / 3);
+                    int material = MaterialIn(p, q, inside);
                     InfiniteElement.Stiffness(p, q, pole, materials[material], Thickness, axisymmetric, ke);
                     found.Add(new Part(side, material, ke, null) { IsSide = true });
                 }

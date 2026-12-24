@@ -44,6 +44,9 @@ namespace FEMaster.Form.Drawing
             }
         }
 
+        // An edge with material on both sides has no surface to act on.
+        private bool IsFree((double X, double Y) a, (double X, double Y) b) => !HasDrawing || editor.Model.FreeParts(a, b).Any();
+
         private static bool IsConditionMode(EditMode mode) => mode >= EditMode.Fixed;
 
         // What a click with the current tool would create at this place; null if there is nothing to attach it to.
@@ -73,7 +76,7 @@ namespace FEMaster.Form.Drawing
                 for (int i = 0; i < outlines[c].Length; i++)
                 {
                     double distance = DistanceToSegment(location, ToScreen(outlines[c][i]), ToScreen(outlines[c][(i + 1) % outlines[c].Length]));
-                    if (distance >= best) continue;
+                    if (distance >= best || !IsFree(outlines[c][i], outlines[c][(i + 1) % outlines[c].Length])) continue;
                     best = distance;
                     found = new Condition(kind, c, i, 1, x, y);
                 }
@@ -304,15 +307,22 @@ namespace FEMaster.Form.Drawing
         }
 
         // Unit vector on the screen, normal to the edge, away from the material.
-        private static PointF Outward((double X, double Y)[][] outlines, (double X, double Y) a, (double X, double Y) b)
+        private PointF Outward((double X, double Y)[][] outlines, (double X, double Y) a, (double X, double Y) b)
         {
             double dx = b.X - a.X, dy = b.Y - a.Y, length = Math.Sqrt(dx * dx + dy * dy);
             var probe = ((a.X + b.X) / 2 + dy * 1e-3, (a.Y + b.Y) / 2 - dx * 1e-3);
-            double side = MeshGenerator.IsInside(outlines, probe) ? -1 : 1;
+            bool isInside;
+            if (!ReferenceEquals(outlines, editor.Model.Contours)) isInside = MeshGenerator.IsInside(outlines, probe);
+            else
+            {
+                var (p, q) = editor.Model.FreeParts(a, b).Append((A: a, B: b)).First();
+                isInside = editor.Model.MaterialAt((p.X + q.X) / 2 + (q.Y - p.Y) * 1e-3, (p.Y + q.Y) / 2 - (q.X - p.X) * 1e-3) >= 0;
+            }
+            double side = isInside ? -1 : 1;
             return new PointF((float)(side * dy / length), (float)(side * dx / length)); // screen Y points down
         }
 
-        private static PointF OutwardAt((double X, double Y)[][] outlines, (double X, double Y) p, Condition c)
+        private PointF OutwardAt((double X, double Y)[][] outlines, (double X, double Y) p, Condition c)
         {
             var outline = outlines[c.Contour];
             int n = outline.Length;

@@ -45,6 +45,11 @@ namespace FEMaster.Form
                         g.FillEllipse(fill, 5, 5, 22, 22);
                         g.DrawEllipse(pen, 5, 5, 22, 22);
                         break;
+                    case EditMode.Material:
+                        g.FillRectangle(fill, 4, 6, 24, 20);
+                        g.DrawRectangle(pen, 4, 6, 24, 20);
+                        using (var other = new SolidBrush(Theme.Heat)) g.FillEllipse(other, 10, 10, 12, 12);
+                        break;
                     case EditMode.Fixed:
                         g.FillRectangle(fill, 5, 5, 22, 14);
                         Glyphs.Ground(g, new PointF(4, 20), new PointF(28, 20), down, Theme.Support, 1.2f);

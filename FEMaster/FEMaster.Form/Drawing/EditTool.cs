@@ -16,6 +16,7 @@ namespace FEMaster.Form.Drawing
         Polygon,
         Rectangle,
         Circle,
+        Material,
         Fixed,
         FixX,
         FixY,
@@ -43,7 +44,8 @@ namespace FEMaster.Form.Drawing
         private Point cursor, pressed;
         private bool isPressed, isDragging;
         private (int Contour, int Index)? draggedPoint;
-        private int draggedNode = -1;
+        private int draggedNode = -1, hoverContour = -1;
+        private (double X, double Y)[][] contoursOf;
         private (TriangleElement[] Elements, int Nodes) selectionOf;
 
         public bool ShowGrid { get; set; } = true;
@@ -81,6 +83,7 @@ namespace FEMaster.Form.Drawing
             draggedPoint = null;
             draggedNode = -1;
             hover = null;
+            hoverContour = -1;
             Invalidate();
         }
 
@@ -137,7 +140,8 @@ namespace FEMaster.Form.Drawing
         {
             // Node indices only stay valid while the mesh topology is the same.
             if (selectionOf != (editor.Model.Elements, editor.Model.NodesNo)) Selection = new HashSet<int>();
-            SelectedContour = -1;
+            if (!ReferenceEquals(contoursOf, editor.Model.Contours)) SelectedContour = -1; // it stays while its material is edited
+            contoursOf = editor.Model.Contours;
             mesh.SelectedNodes = Selection;
             Cancel();
             mesh.UpdateModel(editor.Model);
@@ -214,6 +218,12 @@ namespace FEMaster.Form.Drawing
                 PlaceCondition(args.Location);
                 return;
             }
+            if (mode == EditMode.Material)
+            {
+                Select(Array.Empty<int>(), OutlineAt(args.Location));
+                if (SelectedContour < 0) EditFailed?.Invoke("Click inside an outline.");
+                return;
+            }
             if (mode != EditMode.Select)
             {
                 AddPoint(args);
@@ -229,6 +239,12 @@ namespace FEMaster.Form.Drawing
             isPressed = true;
             draggedPoint = FindContourPoint(args.Location);
             draggedNode = draggedPoint == null ? mesh.FindNode(args.Location, HitRadius) : -1;
+        }
+
+        private int OutlineAt(Point location)
+        {
+            var w = viewport.ScreenToWorld(location);
+            return editor.Model.OutlineAt(w.X, w.Y);
         }
 
         private void AddPoint(MouseEventArgs args)
@@ -268,6 +284,11 @@ namespace FEMaster.Form.Drawing
             if (isPressed && !isDragging)
                 isDragging = Math.Abs(cursor.X - pressed.X) > 3 || Math.Abs(cursor.Y - pressed.Y) > 3;
             if (isDragging || points.Count > 0) Invalidate();
+            if (mode == EditMode.Material && OutlineAt(cursor) is var inside && inside != hoverContour)
+            {
+                hoverContour = inside;
+                Invalidate();
+            }
             if (IsConditionMode(mode) && args.Button == MouseButtons.None)
             {
                 bool wasShown = hover != null;
@@ -435,7 +456,9 @@ namespace FEMaster.Form.Drawing
                 for (int c = 0; c < editor.Model.Contours.Length; c++)
                 {
                     var screen = editor.Model.Contours[c].Select(ToSymbols).ToArray();
-                    g.DrawPolygon(c == SelectedContour ? selected : pen, screen);
+                    if (editor.Model.ElementsNo == 0 && Array.FindIndex(editor.Model.Regions, r => r.Contour == c) is >= 0 and var region)
+                        using (var fill = new SolidBrush(Color.FromArgb(120, Theme.RegionFill(region)))) g.FillPolygon(fill, screen);
+                    g.DrawPolygon(c == SelectedContour || c == hoverContour ? selected : pen, screen);
                     foreach (var p in screen) g.FillRectangle(corner, p.X - 2, p.Y - 2, 4, 4);
                 }
 
@@ -443,7 +466,7 @@ namespace FEMaster.Form.Drawing
                 {
                     foreach (var layer in editor.Model.Layers)
                     {
-                        foreach (var (a, b) in MeshGenerator.LinesInside(editor.Model.Contours, layer.Top))
+                        foreach (var (a, b) in editor.Model.LayerLines(layer.Top))
                             DrawDashed(g, border, ToSymbols(a), ToSymbols(b));
                     }
                 }

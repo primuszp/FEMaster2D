@@ -18,7 +18,7 @@ namespace FEMaster.Core
 
         private bool HasTemperatureEdges => Conditions.Any(c => c.Kind == ConditionKind.Temperature);
 
-        private bool IsHeatingUp => HasTemperatureEdges && (Thermal.Capacity > 0 || Layers.Any(l => l.Thermal.Capacity > 0));
+        private bool IsHeatingUp => HasTemperatureEdges && Materials.Any(m => m.Thermal.Capacity > 0);
 
         /// <summary>Temperatures at the end of each step; the same array for all of them if they are steady.</summary>
         private double[][] FollowHeat(List<Moment> steps)
@@ -29,8 +29,8 @@ namespace FEMaster.Core
             Array.Fill(results, temperature);
             if (!HasTemperatureEdges) return results;
 
-            var thermal = Layers.Select(l => l.Thermal).Prepend(Thermal).ToArray();
-            if (Elements.Any(e => !(thermal[LayerOf(e)].Conductivity > 0)))
+            var thermal = Materials.Select(m => m.Thermal).ToArray();
+            if (Enumerable.Range(0, ElementsNo).Any(i => !(thermal[MaterialOf(i)].Conductivity > 0)))
                 throw new InvalidOperationException("Temperatures on edges need the heat conductivity of every material.");
 
             bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
@@ -39,7 +39,7 @@ namespace FEMaster.Core
             var capacity = new double[NodesNo]; // lumped, so a sudden change makes no waves
             for (int i = 0; i < ElementsNo; i++)
             {
-                var data = thermal[LayerOf(Elements[i])];
+                var data = thermal[MaterialOf(i)];
                 var nodes = connectivity.AsSpan(i * 3, 3);
                 for (int k = 0; k < 3; k++) nodes[k] = CornerNode(i * 3 + k);
                 Node a = Nodes[nodes[0]], b = Nodes[nodes[1]], c = Nodes[nodes[2]];

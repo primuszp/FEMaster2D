@@ -89,13 +89,13 @@ namespace FEMaster.Core
             return m => m.IsCorner;
         }
 
-        /// <summary>A result at one node over time; on the border of two layers, the value in the upper one.</summary>
+        /// <summary>A result at one node over time; on the border of two materials, the value in the first of them.</summary>
         public (double Time, double Value)[] History(ResultType type, int node)
         {
             var corners = Enumerable.Range(0, ElementsNo * 3).Where(i => CornerNode(i) == node).ToList();
             if (corners.Count == 0 || type == ResultType.None) return Array.Empty<(double, double)>();
-            int layer = corners.Min(i => LayerOf(Elements[i / 3]));
-            corners.RemoveAll(i => LayerOf(Elements[i / 3]) != layer);
+            int material = corners.Min(i => MaterialOf(i / 3));
+            corners.RemoveAll(i => MaterialOf(i / 3) != material);
             return TimeSteps.Select(s =>
             {
                 double x = s.Deformations[node * 2], y = s.Deformations[node * 2 + 1];

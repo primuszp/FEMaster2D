@@ -49,6 +49,19 @@ namespace FEMaster.Core
             set => layers = value.OrderByDescending(l => l.Top).ToArray();
         }
 
+        private Region[] regions = Array.Empty<Region>();
+
+        /// <summary>Outlines with their own material, in the order of the outlines.</summary>
+        public Region[] Regions
+        {
+            get => regions;
+            set => regions = value.OrderBy(r => r.Contour).ToArray();
+        }
+
+        /// <summary>The material of the project, then those of the layers and of the regions.</summary>
+        public Material[] Materials => Layers.Concat<Material>(Regions)
+            .Prepend(new Material(YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal }).ToArray();
+
         /// <summary>
         /// Solves with six-node triangles, whose stress varies linearly, instead of three-node ones with constant stress.
         /// The extra nodes in the middle of the sides exist in the solver only.
@@ -63,7 +76,7 @@ namespace FEMaster.Core
 
         public Support[] Supports { get; set; } = Array.Empty<Support>();
 
-        /// <summary>Closed outlines; an outline inside another one is a hole.</summary>
+        /// <summary>Closed outlines; an outline inside another one is a hole, unless it is one of the <see cref="Regions"/>.</summary>
         public (double X, double Y)[][] Contours { get; set; } = Array.Empty<(double, double)[]>();
 
         /// <summary>Largest element size for mesh generation, 0 = automatic.</summary>
@@ -130,7 +143,7 @@ namespace FEMaster.Core
 
         /// <summary>
         /// Values of a result at the three corners of every element, with the limits for its color scale.
-        /// Element results are averaged at the nodes, but only within a layer, because stresses jump between
+        /// Element results are averaged at the nodes, but only within a material, because stresses jump between
         /// materials. The limits are those of the elements, so peaks are not hidden.
         /// </summary>
         public double[] GetCornerValues(ResultType type, out double min, out double max)
@@ -171,16 +184,16 @@ namespace FEMaster.Core
             return (corner % 3 == 0 ? e.Node1 : corner % 3 == 1 ? e.Node2 : e.Node3) - 1;
         }
 
-        // Averages values of the element corners at the nodes, separately for each layer.
+        // Averages values of the element corners at the nodes, separately for each material.
         private double[] AverageAtNodes(Func<int, double> valueAt)
         {
-            int perNode = Layers.Length + 1; // one average per node and layer
+            int perNode = Layers.Length + Regions.Length + 1; // one average per node and material
             var sums = new double[NodesNo * perNode];
             var counts = new int[NodesNo * perNode];
             var slots = new int[ElementsNo * 3];
             for (int i = 0; i < slots.Length; i++)
             {
-                int slot = slots[i] = CornerNode(i) * perNode + LayerOf(Elements[i / 3]);
+                int slot = slots[i] = CornerNode(i) * perNode + MaterialOf(i / 3);
                 sums[slot] += valueAt(i);
                 counts[slot]++;
             }
@@ -321,25 +334,67 @@ namespace FEMaster.Core
         }
 
         /// <summary>0 = project material, i = Layers[i - 1].</summary>
-        public int LayerAt(double y)
+        public int LayerAt(double y) => LayerAt(layers, y);
+
+        internal static int LayerAt(Layer[] layers, double y)
         {
             int i = 0;
             while (i < layers.Length && layers[i].Top >= y) i++;
             return i;
         }
 
-        private int LayerOf(TriangleElement e)
-            => layers.Length == 0 ? 0 : LayerAt((Nodes[e.Node1 - 1].Y + Nodes[e.Node2 - 1].Y + Nodes[e.Node3 - 1].Y) / 3);
+        // Derived from arrays that are only ever replaced, so they are valid as long as these are the same.
+        private (Shape Shape, object, object, object) shape;
+        private (int[] Of, object, object, object) materials;
+
+        internal Shape Shape
+        {
+            get
+            {
+                if (shape != (shape.Shape, Contours, layers, regions) || shape.Shape == null) shape = (new Shape(Contours, layers, regions), Contours, layers, regions);
+                return shape.Shape;
+            }
+        }
+
+        /// <summary>The material at a point as in <see cref="Materials"/>, -1 outside the body.</summary>
+        public int MaterialAt(double x, double y) => Shape.At((x, y));
+
+        /// <summary>The lines inside the body where a layer begins.</summary>
+        public List<((double X, double Y) A, (double X, double Y) B)> LayerLines(double top) => Shape.LayerLines(top);
+
+        /// <summary>The smallest outline around a point, -1 if there is none.</summary>
+        public int OutlineAt(double x, double y) => Shape.OutlineAt((x, y));
+
+        /// <summary>The parts of an outline edge with the body on one side only, where supports and loads can act.</summary>
+        public IEnumerable<((double X, double Y) A, (double X, double Y) B)> FreeParts((double X, double Y) a, (double X, double Y) b) => Shape.FreeParts(a, b);
+
+        // The layer decides where a node was dragged across an outline.
+        private int MaterialIn(Node a, Node b, Node c)
+        {
+            double y = (a.Y + b.Y + c.Y) / 3;
+            int found = regions.Length == 0 ? -1 : MaterialAt((a.X + b.X + c.X) / 3, y);
+            return found >= 0 ? found : LayerAt(y);
+        }
+
+        /// <summary>The material of an element as in <see cref="Materials"/>.</summary>
+        public int MaterialOf(int element)
+        {
+            if (materials.Of == null || materials != (materials.Of, Nodes, Elements, Shape))
+            {
+                materials = (Elements.Select(e => MaterialIn(Nodes[e.Node1 - 1], Nodes[e.Node2 - 1], Nodes[e.Node3 - 1])).ToArray(), Nodes, Elements, Shape);
+            }
+            return materials.Of[element];
+        }
 
         /// <summary>Throws if the material data has no physical meaning.</summary>
         public void ValidateMaterial()
         {
-            Validate(new Layer(0, YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal });
+            foreach (var material in Materials) Validate(material);
             if (!double.IsFinite(InitialTemperature)) throw new InvalidOperationException("A temperature must be a finite number.");
             if (!(AnalysisTime >= 0 && LoadDuration >= 0) || double.IsInfinity(AnalysisTime + LoadDuration))
                 throw new InvalidOperationException("A time cannot be negative.");
             foreach (var curve in Curves) curve.Validate();
-            foreach (var layer in Layers) Validate(layer);
+            if (!Layers.All(l => double.IsFinite(l.Top))) throw new InvalidOperationException("The top of a layer must be a finite number.");
             if (Layers.Select(l => l.Top).Distinct().Count() < Layers.Length)
                 throw new InvalidOperationException("Two layers have the same top.");
             if (!(Thickness > 0) || double.IsInfinity(Thickness))
@@ -350,9 +405,8 @@ namespace FEMaster.Core
                 if (!(k >= 0) || double.IsInfinity(k)) throw new InvalidOperationException("A fatigue constant cannot be negative.");
         }
 
-        private void Validate(Layer l)
+        private void Validate(Material l)
         {
-            if (!double.IsFinite(l.Top)) throw new InvalidOperationException("The top of a layer must be a finite number.");
             if (!(l.YoungModulus > 0) || double.IsInfinity(l.YoungModulus))
                 throw new InvalidOperationException("Young's modulus must be positive.");
             if (!(l.PoissonRatio > -1 && l.PoissonRatio <= 0.5) || (ProblemType != ProblemTypes.PlaneStress && l.PoissonRatio == 0.5))
@@ -379,6 +433,7 @@ namespace FEMaster.Core
             sb.AppendLine("Problem type: " + ProblemType + (ProblemType == ProblemTypes.Axisymmetric ? " (x = r, y = z, z = hoop; forces for the full ring)" : ""));
             sb.AppendLine($"Material: E = {YoungModulus}, nu = {PoissonRatio}");
             foreach (var l in Layers) sb.AppendLine($"Material below y = {l.Top}: E = {l.YoungModulus}, nu = {l.PoissonRatio}");
+            foreach (var r in Regions) sb.AppendLine($"Material in outline {r.Contour + 1}: E = {r.YoungModulus}, nu = {r.PoissonRatio}");
             if (QuadraticElements) sb.AppendLine("Six-node elements; stresses and strains are those in the middle of the element");
             if (HasTwoWheels) sb.AppendLine($"Two wheels, {WheelSpacing} apart; x = distance from the first, towards the second; z = across");
             sb.AppendLine("Number of Nodes: " + NodesNo);
@@ -514,6 +569,7 @@ namespace FEMaster.Core
             var contours = new List<(double, double)[]>();
             var conditions = new List<string[]>();
             var layers = new List<Layer>();
+            var regions = new List<Region>();
             var curves = new List<TimeCurve>();
             var thermals = new List<(int Material, Thermal Values)>();
             var relaxations = new List<(int Material, PronyTerm[] Terms)>();
@@ -534,15 +590,20 @@ namespace FEMaster.Core
             {
                 if (material == 0) model.Thermal = values;
                 else if (material <= layers.Count) layers[material - 1] = layers[material - 1] with { Thermal = values };
-                else throw new InvalidDataException("Thermal data refers to a layer that does not exist.");
+                else if (material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Thermal = values };
+                else throw new InvalidDataException("Thermal data refers to a material that does not exist.");
             }
             foreach (var (material, terms) in relaxations)
             {
                 if (material == 0) model.Relaxation = terms;
                 else if (material <= layers.Count) layers[material - 1] = layers[material - 1] with { Relaxation = terms };
-                else throw new InvalidDataException("A relaxation refers to a layer that does not exist.");
+                else if (material <= layers.Count + regions.Count) regions[material - layers.Count - 1] = regions[material - layers.Count - 1] with { Relaxation = terms };
+                else throw new InvalidDataException("A relaxation refers to a material that does not exist.");
             }
             model.Layers = layers.ToArray();
+            if (regions.Any(r => r.Contour >= contours.Count) || regions.Select(r => r.Contour).Distinct().Count() < regions.Count)
+                throw new InvalidDataException("A material refers to an outline that does not exist or has one already.");
+            model.Regions = regions.ToArray();
             model.Curves = curves.ToArray();
             foreach (var curve in curves) curve.Validate();
             model.Conditions = conditions.Select(c => ReadCondition(c, contours, curves.Count)).ToArray();
@@ -638,6 +699,8 @@ namespace FEMaster.Core
                 else if (parts.Length is 7 or 8 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
                     layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
+                else if (parts.Length == 5 && parts[0] == "region")
+                    regions.Add(new Region(Count(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
                 else if (parts.Length >= 7 && parts.Length % 2 == 1 && parts[0] == "contour")
                 {
                     contours.Add(Enumerable.Range(0, parts.Length / 2)
@@ -682,16 +745,18 @@ namespace FEMaster.Core
             if (WheelSpacing != 0) Line($"{Directive}wheels {WheelSpacing:R}");
             foreach (var l in Layers)
                 Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");
+            foreach (var r in Regions)
+                Line($"{Directive}region {r.Contour} {r.YoungModulus:R} {r.PoissonRatio:R} {r.MeshSize:R}");
             if (AnalysisTime != 0 || LoadDuration != 0) Line($"{Directive}time {AnalysisTime:R} {LoadDuration:R}");
             if (InitialTemperature != 0) Line($"{Directive}temperature {InitialTemperature:R}");
-            int material = 0; // 0 = project, then the layers from the top down
-            foreach (var t in Layers.Select(l => l.Thermal).Prepend(Thermal))
+            int material = 0; // 0 = project, then the layers from the top down, then the regions
+            foreach (var t in Materials.Select(m => m.Thermal))
             {
                 if (t != default) Line($"{Directive}thermal {material} {t.Conductivity:R} {t.Capacity:R} {t.Expansion:R} {t.C1:R} {t.C2:R} {t.Reference:R}");
                 material++;
             }
             material = 0;
-            foreach (var terms in Layers.Select(l => l.Relaxation).Prepend(Relaxation))
+            foreach (var terms in Materials.Select(m => m.Relaxation))
             {
                 if (terms.Length > 0)
                     writer.WriteLine($"{Directive}relaxation {material} " + string.Join(" ", terms.Select(t => FormattableString.Invariant($"{t.Share:R} {t.Time:R}"))));

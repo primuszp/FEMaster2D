@@ -51,6 +51,13 @@ and remove the slow assembly, solver and drawing code.
 - Loads with the same curve share one load vector. Edge temperatures are taken at the stages of the heat solver.
 - Checked against the exact creep under repeated pulses, the sum of single loads, and the damped daily wave in deep ground.
 
-**Non-goals:** curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
+**Seventh step: outlines with their own material**
+- `Material` is the base of `Layer` and of the new `Region`, which names an outline. `Model.Materials` lists project, layers, regions; `MaterialOf(element)` is the index.
+- `Shape` answers what is where: outlines are painted from the largest to the smallest, so holes, inserts and shapes side by side need no extra rules.
+- Outlines may share edges but not cross. Edges are split where another outline touches them, and shared parts are meshed once.
+- Loads, supports and temperatures act only on the parts of an edge with the body on one side.
+- Checked against two tubes on each other (Lame) in all three problem types, a strip in series, and an insert of the same material.
+
+**Non-goals:** contact or sliding between materials, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.

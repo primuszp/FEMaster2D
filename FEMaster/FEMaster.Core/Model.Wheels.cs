@@ -49,7 +49,7 @@ namespace FEMaster.Core
                 double own = QuadraticElements ? 1 : 0;
                 double offset = own * p.X + (1 - own) * (a.X + b.X + c.X) / 3 - WheelSpacing;
                 double y = own * p.Y + (1 - own) * (a.Y + b.Y + c.Y) / 3;
-                var (element, weights) = find.At(Math.Abs(offset), y, LayerOf(e));
+                var (element, weights) = find.At(Math.Abs(offset), y, MaterialOf(i / 3));
                 for (int j = 0; j < 4; j++)
                 {
                     double sign = j == 2 ? Math.Sign(offset) : 1; // shear turns with the radial direction
@@ -112,7 +112,7 @@ namespace FEMaster.Core
                 foreach (int i in grid[Row(y) * cells + Column(x)] ?? new List<int>())
                 {
                     var e = model.Elements[i];
-                    if (layer != null && model.LayerOf(e) != layer) continue;
+                    if (layer != null && model.MaterialOf(i) != layer) continue;
                     Node a = model.Nodes[e.Node1 - 1], b = model.Nodes[e.Node2 - 1], c = model.Nodes[e.Node3 - 1];
                     double det = CsTriangle.SignedDoubleArea(a, b, c);
                     double wa = CsTriangle.SignedDoubleArea(p, b, c) / det, wb = CsTriangle.SignedDoubleArea(a, p, c) / det, wc = 1 - wa - wb;
