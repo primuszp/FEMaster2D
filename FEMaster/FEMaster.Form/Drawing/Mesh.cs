@@ -46,14 +46,15 @@ namespace FEMaster.Form.Drawing
             Invalidate();
         }
 
-        public void AutoScaleDeformationZoom()
+        /// <param name="visible">Size of the part in view; the body may be much larger.</param>
+        public void AutoScaleDeformationZoom(double visible = double.PositiveInfinity)
         {
             if (!model.HasResults) return;
             double maxDisp = model.TimeSteps.Max(s => s.LargestDisplacement); // one scale for all moments
             double span = Math.Max(
                 model.Nodes.Max(n => n.X) - model.Nodes.Min(n => n.X),
                 model.Nodes.Max(n => n.Y) - model.Nodes.Min(n => n.Y));
-            DeformationZoom = maxDisp > 0 ? span * 0.05 / maxDisp : 1;
+            DeformationZoom = maxDisp > 0 ? Math.Min(span, visible) * 0.05 / maxDisp : 1;
         }
 
         public override void Draw(Canvas canvas)

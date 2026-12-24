@@ -4,7 +4,8 @@ namespace FEMaster.Core
 {
     /// <summary>
     /// Orders the nodes so that the factor of the stiffness matrix stays sparse: the mesh is cut in two
-    /// at the median coordinate, and the nodes along the cut are eliminated last.
+    /// at the median coordinate, and the nodes along the cut are eliminated last. Of an upright and a level cut the one
+    /// through fewer nodes is taken; where thin layers have most of the nodes, the shape of the body does not tell which.
     /// </summary>
     internal static class NestedDissection
     {
@@ -34,20 +35,9 @@ namespace FEMaster.Core
             {
                 if (hi - lo <= 8) return;
 
-                double xMin = double.MaxValue, xMax = double.MinValue, yMin = double.MaxValue, yMax = double.MinValue;
-                for (int i = lo; i < hi; i++)
-                {
-                    var p = nodes[order[i]];
-                    xMin = Math.Min(xMin, p.X); xMax = Math.Max(xMax, p.X);
-                    yMin = Math.Min(yMin, p.Y); yMax = Math.Max(yMax, p.Y);
-                }
-                bool alongX = xMax - xMin >= yMax - yMin;
-                for (int i = lo; i < hi; i++) keys[i] = alongX ? nodes[order[i]].X : nodes[order[i]].Y;
-                Array.Sort(keys, order, lo, hi - lo);
-
                 int mid = (lo + hi) / 2;
-                stamp++;
-                for (int i = mid; i < hi; i++) side[order[i]] = stamp;
+                int level = Cut(lo, mid, hi, false);
+                if (Cut(lo, mid, hi, true) > level) Cut(lo, mid, hi, false);
 
                 int left = lo, cut = 0;
                 for (int i = lo; i < mid; i++)
@@ -60,6 +50,19 @@ namespace FEMaster.Core
 
                 Split(lo, left);
                 Split(left, hi - cut);
+            }
+
+            // Sorts the nodes, marks the second half, and counts the nodes of the first half that touch it.
+            int Cut(int lo, int mid, int hi, bool alongX)
+            {
+                for (int i = lo; i < hi; i++) keys[i] = alongX ? nodes[order[i]].X : nodes[order[i]].Y;
+                Array.Sort(keys, order, lo, hi - lo);
+                stamp++;
+                for (int i = mid; i < hi; i++) side[order[i]] = stamp;
+                int count = 0;
+                for (int i = lo; i < mid; i++)
+                    if (TouchesOtherSide(order[i])) count++;
+                return count;
             }
 
             bool TouchesOtherSide(int node)

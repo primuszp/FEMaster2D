@@ -215,6 +215,7 @@ namespace FEMaster.Core
             private readonly Model model;
             private readonly Shape shape;
             private readonly double[] sizes; // element size by material
+            private readonly ((double X, double Y) A, (double X, double Y) B)[] loaded; // the elements grow away from these
             private readonly double smallest;
             private readonly double minLength;
             private readonly List<(double X, double Y)> points = new List<(double X, double Y)>();
@@ -235,6 +236,7 @@ namespace FEMaster.Core
                 shape = model.Shape;
                 sizes = model.Materials.Select(m => m.MeshSize > 0 ? m.MeshSize : size).ToArray();
                 smallest = sizes.Min();
+                loaded = model.MeshGrowth > 0 ? LoadedEdges(model).ToArray() : Array.Empty<((double, double), (double, double))>();
                 contours = shape.Outlines.Select(SplitAtLayers).ToArray();
 
                 var edges = contours.SelectMany(c => c.Select((p, i) => (A: p, B: c[(i + 1) % c.Length]))).ToList();
@@ -242,7 +244,7 @@ namespace FEMaster.Core
 
                 // Only a quick check; Refine() counts the nodes that are really made.
                 var (width, height) = Extent(contours);
-                if (edges.Sum(e => Length(e.A, e.B) / SizeBeside(e.A, e.B)) > MaxNodes || width * height / (sizes.Max() * sizes.Max()) > MaxNodes)
+                if (loaded.Length == 0 && edges.Sum(e => Length(e.A, e.B) / SizeBeside(e.A, e.B)) > MaxNodes || loaded.Length == 0 && width * height / (sizes.Max() * sizes.Max()) > MaxNodes)
                     throw new InvalidOperationException("The element size is too small for this drawing.");
 
                 // All points fall inside this first triangle.
@@ -252,6 +254,33 @@ namespace FEMaster.Core
                 points.Add((p0.X + far, p0.Y - far));
                 points.Add((p0.X, p0.Y + far));
                 AddTriangle(0, 1, 2);
+            }
+
+            private static IEnumerable<((double X, double Y) A, (double X, double Y) B)> LoadedEdges(Model model)
+            {
+                foreach (var c in model.Conditions.Where(c => c.Kind is ConditionKind.Force or ConditionKind.Pressure || c.IsMoved))
+                {
+                    var outline = model.Contours[c.Contour];
+                    for (int i = 0; i < Math.Max(c.Count, 1); i++)
+                    {
+                        var a = outline[(c.First + i) % outline.Length];
+                        var b = outline[(c.First + i + (c.IsPoint ? 0 : 1)) % outline.Length];
+                        yield return (a, b);
+                        if (model.HasTwoWheels) yield return ((a.X + model.WheelSpacing, a.Y), (b.X + model.WheelSpacing, b.Y));
+                    }
+                }
+            }
+
+            private double SizeAt(int material, (double X, double Y) p)
+            {
+                double nearest = double.PositiveInfinity;
+                foreach (var (a, b) in loaded)
+                {
+                    double dx = b.X - a.X, dy = b.Y - a.Y, squared = dx * dx + dy * dy;
+                    double t = squared == 0 ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / squared, 0, 1);
+                    nearest = Math.Min(nearest, Length(p, (a.X + t * dx, a.Y + t * dy)));
+                }
+                return loaded.Length == 0 ? sizes[material] : sizes[material] + model.MeshGrowth * nearest;
             }
 
             // Element size along an edge, by the finer side; infinite if there is no material on both.
@@ -296,7 +325,8 @@ namespace FEMaster.Core
             private void AddSegments((double X, double Y) a, (double X, double Y) b, double size)
             {
                 int from = Insert(a);
-                int parts = Math.Max(1, (int)Math.Ceiling(Length(a, b) / size - 1e-9));
+                // with growing elements the triangles beside it split the edge where they need to
+                int parts = loaded.Length > 0 ? 1 : Math.Max(1, (int)Math.Ceiling(Length(a, b) / size - 1e-9));
                 for (int k = 1; k <= parts; k++)
                 {
                     double t = (double)k / parts;
@@ -382,9 +412,10 @@ namespace FEMaster.Core
 
                 bool tooSkinny = radius > 1.42 * shortest && shortest > minLength; // smallest angle below 20.6 degrees
                 if (!tooSkinny && !(radius > 0.7 * smallest)) return false;
-                int material = shape.At(Center(t));
+                var center = Center(t);
+                int material = shape.At(center);
                 if (material < 0) return false;
-                bool tooLarge = radius > 0.7 * sizes[material];
+                bool tooLarge = radius > 0.7 * SizeAt(material, center);
                 if (tooSkinny && !tooLarge)
                 {
                     // A sharp corner of the outline cannot be improved.

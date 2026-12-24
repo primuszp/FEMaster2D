@@ -212,8 +212,9 @@ namespace FEMaster.Form
         private void BuildMenus()
         {
             fileMenu.DropDownItems.Insert(0, Command("&New", (s, e) => NewFile(), Keys.Control | Keys.N));
-            fileMenu.DropDownItems.Insert(2, Command("&Save", (s, e) => Save(fileName), Keys.Control | Keys.S));
-            fileMenu.DropDownItems.Insert(3, Command("Save Mo&del As...", (s, e) => Save(null), Keys.Control | Keys.Shift | Keys.S));
+            fileMenu.DropDownItems.Insert(1, new ToolStripMenuItem("&Pavement...", null, (s, e) => EditPavement()) { ToolTipText = "A pavement of any number of layers, with its mesh; changes the present one if the model is a pavement" });
+            fileMenu.DropDownItems.Insert(3, Command("&Save", (s, e) => Save(fileName), Keys.Control | Keys.S));
+            fileMenu.DropDownItems.Insert(4, Command("Save Mo&del As...", (s, e) => Save(null), Keys.Control | Keys.Shift | Keys.S));
 
             var edit = new ToolStripMenuItem("&Edit");
             edit.DropDownItems.Add(undoItem = Command("&Undo", (s, e) => editor.Undo(), Keys.Control | Keys.Z));
@@ -295,12 +296,13 @@ namespace FEMaster.Form
             bar.Items.Add(WithIcon(new ToolStripButton("Mesh", null, (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" }, Icons.Mesh));
             bar.Items.Add(WithIcon(new ToolStripButton("Run", null, (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" }, size => Icons.Symbol(Icons.Run, size, Theme.Support)));
             bar.Items.Insert(bar.Items.Count - 2, WithIcon(new ToolStripButton("Curves", null, (s, e) => EditCurves(false)) { ToolTipText = "How loads and temperatures change with time" }, Icons.Curve));
-            Add("Fit", Icons.Fit, "Zoom to fit (Ctrl+0)", FitToView);
+            Add("Fit", Icons.Fit, "Zoom to fit (Ctrl+0)", () => FitToView());
             bar.Items.Add(new ToolStripSeparator());
 
             resultButton = new ToolStripDropDownButton
             {
-                ToolTipText = "Displayed result", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft
+                ToolTipText = "Displayed result", AutoSize = false, TextAlign = ContentAlignment.MiddleLeft,
+                Overflow = ToolStripItemOverflow.Never // a small window hides other buttons first
             };
             foreach (ResultType type in Enum.GetValues(typeof(ResultType)))
                 resultButton.DropDownItems.Add(new ToolStripMenuItem("", null, OnShowResultClick) { Tag = type });
@@ -443,6 +445,31 @@ namespace FEMaster.Form
                 editor.Open(dialog.Model);
             }
             FitToView();
+        }
+
+        // Changes the present model if it is a pavement, otherwise makes a new one.
+        private void EditPavement()
+        {
+            var present = Pavement.Of(model);
+            if (present == null && !ConfirmDiscard()) return;
+            using (var dialog = new PavementDialog(present, present == null ? 1 : model.AsphaltLayers))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                void Build(Model m)
+                {
+                    dialog.Pavement.ApplyTo(m);
+                    m.AsphaltLayers = dialog.AsphaltLayers;
+                }
+                if (present == null)
+                {
+                    fileName = null;
+                    editTool.SetSection(null);
+                    editor.Open(new Model());
+                }
+                editTool.Try(() => editor.Apply(Build)); // an edit also when new, so that closing asks to save the table
+                // the mesh goes far beyond the layers
+                FitToView(Math.Max(8 * dialog.Pavement.Radius + dialog.Pavement.WheelSpacing, 1.5 * dialog.Pavement.Layers.SkipLast(1).Sum(l => l.Thickness)));
+            }
         }
 
         private void OpenFile(string path)

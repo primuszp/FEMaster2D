@@ -86,7 +86,7 @@ namespace FEMaster.Form
             {
                 await Task.Run(() => m.Analyse());
                 message = $"Analysis complete - {m.ElementsNo} elements, {m.NodesNo} nodes";
-                if (m == model) meshEntity.AutoScaleDeformationZoom();
+                if (m == model) meshEntity.AutoScaleDeformationZoom(Math.Max(viewport.Width, viewport.Height) / viewport.Zoom);
             }
             catch (Exception ex)
             {
@@ -123,6 +123,7 @@ namespace FEMaster.Form
                 m.Elements = refined.Elements;
                 m.Supports = refined.Supports;
                 m.MeshSize = refined.MeshSize;
+                m.MeshGrowth = refined.MeshGrowth;
             }));
         }
 
@@ -205,7 +206,8 @@ namespace FEMaster.Form
 
         #region Private Helpers
 
-        private void FitToView()
+        /// <param name="size">Shows no more than this much from the axis and from the top.</param>
+        private void FitToView(double size = double.PositiveInfinity)
         {
             var points = model.Nodes.Select(n => (n.X, n.Y)).Concat(model.Contours.SelectMany(c => c)).ToList();
 
@@ -218,6 +220,8 @@ namespace FEMaster.Form
             }
 
             if (model.ProblemType == ProblemTypes.Axisymmetric) xMin = Math.Min(xMin, 0); // keep the axis in view
+            xMax = Math.Min(xMax, xMin + size);
+            yMin = Math.Max(yMin, yMax - size);
 
             double w = xMax - xMin;
             double h = yMax - yMin;

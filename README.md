@@ -25,6 +25,8 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Generate the mesh from the outlines; it follows when an outline point is moved
   - Any outline can have its own material and element size: bushings, glued joints, reinforcement, bodies side by side
   - Bond between layers and around shapes, from full to free sliding
+  - Pavements of any number of layers from a table of thickness, modulus and bond, with a mesh that suits them
+  - Elements that grow away from the loads
   - Horizontal layers with their own material and element size; the mesh follows their borders
   - Move or delete nodes, edit supports, loads and material, with undo and redo
   - Load and save FEM models with node coordinates, triangular elements, boundary conditions, and applied loads
@@ -201,6 +203,17 @@ If the results of all moments take more than about 1 GB, only those at the corne
 
 ![Time curves](assets/time-curves.png)
 ![Result over time](assets/time-history.png)
+
+**Pavements:** *File, Pavement...* opens a table of layers: thickness, Young's modulus, Poisson's ratio and the bond to the layer above. One layer is a
+half-space, and there is no upper limit; 20 thin layers take about two seconds. The lowest layer always goes on to infinity. The size of the model, the infinite
+edges, the pressure and the mesh follow from the table, so only **Run** is left. If the model is a pavement already, the same command opens its
+layers to change them; curves, temperatures, relaxation and fatigue constants stay. For the life of the pavement give the number of asphalt layers:
+the largest strain at the bottom of any of them counts.
+
+![Pavement of twelve layers](assets/pavement-layers.png)
+
+**Fine mesh at the load only:** with *Size growth* in the panel on the right, for example 0.1, the element sizes are those at the loads on the outlines,
+and elements further away are larger. This works in every kind of problem.
 
 **Results along a line:** choose the **Section** tool and click two points. The chart below the drawing shows the displayed result from A to B on the
 undeformed body; point at the chart to read a value. Between two materials the stress may jump, and then both values are shown; outside the body there is a gap.

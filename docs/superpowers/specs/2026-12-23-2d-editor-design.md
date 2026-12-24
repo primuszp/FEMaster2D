@@ -77,6 +77,13 @@ and remove the slow assembly, solver and drawing code.
 - `CsvExport` writes section, nodes and history with the separators of the user's settings.
 - Checked with a uniform strain along 300 lines (also through nodes and along edges), and with two tubes on each other.
 
+**Eleventh step: pavements of any number of layers**
+- `Pavement` turns a table of layers and a wheel into an ordinary axisymmetric model, and reads the table back from one. The solver knows nothing about it.
+- `Model.MeshGrowth` lets elements grow with the distance from the loads; the thin layers set their own size anyway.
+- `NestedDissection` compares an upright and a level cut. With many thin layers the longer side of the body was the wrong guide.
+- `Model.AsphaltLayers`: the asphalt strain is the largest at the bottom of any of them.
+- Checked against layered elastic theory with 1, 2, 4, 7 (bonds 1, 0.1 and 0) and 21 layers: deflection within 0.5%, strains within 2% of the largest.
+
 **Non-goals:** rotation of a rigid support, friction, opening of a border, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.
