@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using FEMaster.Core;
+using FEMaster.Form;
 using FEMaster.Form.Controls;
 using FEMaster.Form.Drawing;
 using Xunit;
@@ -243,6 +244,77 @@ namespace FEMaster.Tests
             tool.Mode = EditMode.Material;
             Click(-20, 25);
             Assert.Equal(-1, tool.SelectedContour);
+        }
+
+        [Fact]
+        public void SectionToolAndTables()
+        {
+            tool.Mode = EditMode.Rectangle;
+            Click(0, 0); Click(100, 50);
+            tool.Mode = EditMode.Section;
+            int changes = 0;
+            tool.SectionChanged += () => changes++;
+            Click(50, 0);
+            Click(50, 0); // not a line yet
+            Assert.Null(tool.Section);
+            Paint().Dispose();
+            Click(50, 50);
+            Assert.Equal(((50.0, 0.0), (50.0, 50.0)), tool.Section);
+            Assert.Equal(1, changes);
+            Paint().Dispose();
+            Assert.False(editor.Model.Conditions.Any());
+
+            editor.Apply(m =>
+            {
+                m.Layers = new[] { new Layer(25, 100, 0.3) { Relaxation = new[] { new PronyTerm(0.5, 1) } } };
+                m.AnalysisTime = 2;
+                m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), new Condition(ConditionKind.Pressure, 0, 2, 1, 3, 0) };
+                MeshGenerator.Generate(m);
+            });
+            var m = editor.Model;
+            m.Analyse();
+            var runs = m.Section(tool.Section.Value.A, tool.Section.Value.B);
+
+            // Hungarian settings have a decimal comma, English ones a point
+            foreach (string name in new[] { "hu-HU", "en-US" })
+            {
+                var culture = System.Globalization.CultureInfo.GetCultureInfo(name);
+                string separator = culture.TextInfo.ListSeparator;
+                string[][] Table(Action<StringWriter> write)
+                {
+                    var text = new StringWriter();
+                    write(text);
+                    return text.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(separator)).ToArray();
+                }
+                var section = Table(w => CsvExport.Section(w, m, runs, culture));
+                Assert.Equal(runs.Single().Length + 1, section.Length);
+                Assert.All(section, r => Assert.Equal(4 + 13, r.Length));
+                Assert.Equal("layer 1", section[1][3]);
+                Assert.Equal("project", section[^1][3]);
+                int sy = Array.IndexOf(section[0], "σy");
+                Assert.Equal(-3, double.Parse(section[^1][sy], culture), 0.3);
+
+                var nodes = Table(w => CsvExport.Nodes(w, m, culture));
+                Assert.Equal(1 + m.NodesNo + m.Nodes.Count(n => n.Y == 25), nodes.Length);
+                int top = Array.FindIndex(m.Nodes, n => n.X == 100 && n.Y == 50);
+                Assert.Equal(m.GetDeformationY(top), double.Parse(nodes.Single(r => r[0] == (top + 1).ToString())[Array.IndexOf(nodes[0], "uy")], culture));
+
+                var history = Table(w => CsvExport.History(w, m, top, culture));
+                Assert.Equal(1 + m.TimeSteps.Length, history.Length);
+                Assert.Equal(2, double.Parse(history[^1][0], culture), 9);
+                Assert.Equal(m.TimeSteps[^1].Deformations[top * 2 + 1], double.Parse(history[^1][Array.IndexOf(history[0], "uy")], culture));
+            }
+            Assert.Null(failure);
+        }
+
+        [Fact]
+        public void ChartReadsJumpsAndGaps()
+        {
+            var line = new[] { (0.0, 1.0), (2.0, 3.0), (2.0, 5.0), (4.0, 5.0), (4.0, double.NaN), (6.0, 7.0), (8.0, 9.0) };
+            Assert.Equal(new[] { 2.0 }, Chart.ValuesAt(line, 1));
+            Assert.Equal(new[] { 3.0, 5.0 }, Chart.ValuesAt(line, 2));
+            Assert.Empty(Chart.ValuesAt(line, 5));
+            Assert.Equal(new[] { 8.0 }, Chart.ValuesAt(line, 7));
         }
 
         [Fact]

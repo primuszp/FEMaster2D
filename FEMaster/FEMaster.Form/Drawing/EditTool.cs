@@ -17,6 +17,7 @@ namespace FEMaster.Form.Drawing
         Rectangle,
         Circle,
         Material,
+        Section,
         Fixed,
         FixX,
         FixY,
@@ -63,6 +64,10 @@ namespace FEMaster.Form.Drawing
 
         public int SelectedContour { get; private set; } = -1;
 
+        /// <summary>The line along which results are shown; not a part of the model.</summary>
+        public ((double X, double Y) A, (double X, double Y) B)? Section { get; private set; }
+
+        public event Action SectionChanged;
         public event Action SelectionChanged;
         public event Action<string> EditFailed;
 
@@ -85,6 +90,13 @@ namespace FEMaster.Form.Drawing
             draggedNode = -1;
             hover = null;
             hoverContour = -1;
+            Invalidate();
+        }
+
+        public void SetSection(((double X, double Y) A, (double X, double Y) B)? line)
+        {
+            Section = line;
+            SectionChanged?.Invoke();
             Invalidate();
         }
 
@@ -258,6 +270,14 @@ namespace FEMaster.Form.Drawing
                     else if (points.Count == 0 || points[points.Count - 1] != p) points.Add(p);
                     break;
 
+                case EditMode.Section when points.Count == 1:
+                    if (points[0] == p) break;
+                    var from = points[0];
+                    points.Clear();
+                    SetSection((from, p));
+                    break;
+
+                case EditMode.Section:
                 case EditMode.Rectangle:
                 case EditMode.Circle:
                     if (points.Count == 0) points.Add(p);
@@ -472,10 +492,18 @@ namespace FEMaster.Form.Drawing
                     }
                 }
 
+                if (Section is { } line)
+                {
+                    PointF a = ToSymbols(line.A), b = ToSymbols(line.B);
+                    using (var cut = new Pen(Theme.Highlight, 2)) g.DrawLine(cut, a, b);
+                    Glyphs.Label(g, "A", new PointF(a.X, a.Y - 12), Theme.Highlight);
+                    Glyphs.Label(g, "B", new PointF(b.X, b.Y + 12), Theme.Highlight);
+                }
+
                 if (points.Count > 0)
                 {
                     var target = Snap(cursor);
-                    if (mode == EditMode.Polygon)
+                    if (mode is EditMode.Polygon or EditMode.Section)
                         DrawDashed(g, preview, points.Append(target).Select(ToSymbols).ToArray());
                     else if (Shape(points[0], target) is { } shape)
                         DrawDashed(g, preview, shape.Append(shape[0]).Select(ToSymbols).ToArray());

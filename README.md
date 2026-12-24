@@ -47,6 +47,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Undeformed and deformed mesh visualization with scaling control
   - Contour plots for stress, von Mises stress, strain and displacement
   - Element and node selection with interactive highlighting
+  - Any result along a line through the body, as a chart and as a CSV table for a spreadsheet
   - High-quality viewport export as image files (PNG, BMP, etc.)
 
 ## Example Result
@@ -185,6 +186,16 @@ If the results of all moments take more than about 1 GB, only those at the corne
 
 ![Time curves](assets/time-curves.png)
 ![Result over time](assets/time-history.png)
+
+**Results along a line:** choose the **Section** tool and click two points. The chart below the drawing shows the displayed result from A to B on the
+undeformed body; point at the chart to read a value. Between two materials the stress may jump, and then both values are shown; outside the body there is a gap.
+The line is not saved with the model.
+
+![Radial stress through the layers of a pavement](assets/section.png)
+
+**Tables:** *Save CSV...* beside the chart, or the **Results** menu: the section, all nodes, or all time steps at the selected node, each with
+every kind of result. Except for the last one they hold the time that is displayed. A node or point between two materials has a row for each. The separators
+are those of Windows, so Excel on the same computer opens the files directly.
 
 The right mouse button pans, the wheel zooms, Esc returns to selection and Del deletes it.
 

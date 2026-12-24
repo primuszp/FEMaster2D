@@ -712,6 +712,75 @@ namespace FEMaster.Tests
             Assert.Throws<InvalidOperationException>(() => ground.Analyse());
         }
 
+        [Fact]
+        public void SectionFollowsTheBodyExactly()
+        {
+            // plate with a hole and an insert; a uniform strain makes displacements that are linear in x and y
+            var m = new Model { YoungModulus = 1000, PoissonRatio = 0.25, MeshSize = 3, Contours = new[] { Rect(0, 0, 60, 40), Rect(10, 10, 20, 30), Rect(40, 10, 50, 30) } };
+            m.Conditions = new[] { On(3, ConditionKind.Support, 1), On(0, ConditionKind.Support, 0, 1), On(1, ConditionKind.Support, 1) with { MoveX = 0.6 } };
+            With(m, new Region(2, 1000, 0.25)).Analyse();
+
+            var runs = m.Section((-10, 20), (70, 20));
+            Assert.Equal(new[] { (10.0, 20.0), (30.0, 70.0) }, runs.Select(r => (Math.Round(r[0].Distance, 6), Math.Round(r[^1].Distance, 6))));
+            Assert.Equal(new[] { 0, 1, 0 }, runs[1].Select(p => p.Material).Where((k, i) => i == 0 || k != runs[1][i - 1].Material));
+            Assert.Empty(m.Section((-10, 50), (70, 50)));
+            Assert.Empty(m.Section((5, 5), (5, 5)));
+
+            // any direction: no point is missing, and the values are those of the nodes
+            var random = new Random(3);
+            var plain = new Model { YoungModulus = 1000, PoissonRatio = 0.25, MeshSize = 3, Contours = new[] { Rect(0, 0, 60, 40) }, Conditions = m.Conditions };
+            With(plain).Analyse();
+            double[] ux = plain.GetCornerValues(ResultType.Ux, out _, out _), uy = plain.GetCornerValues(ResultType.Uy, out _, out _), sx = plain.GetCornerValues(ResultType.SigmaX, out _, out _);
+            var nodes = plain.Nodes;
+            for (int k = 0; k < 300; k++)
+            {
+                // also from node to node, and along the outline
+                (double X, double Y) a = (random.NextDouble() * 60, random.NextDouble() * 40), b = (random.NextDouble() * 60, random.NextDouble() * 40);
+                if (k % 3 > 0) a = At(nodes[random.Next(nodes.Length)]);
+                if (k % 3 > 1) b = At(nodes[random.Next(nodes.Length)]);
+                if (k < 4) (a, b) = (Rect(0, 0, 60, 40)[k], Rect(0, 0, 60, 40)[(k + 1) % 4]);
+                if (a == b) continue;
+                var run = Assert.Single(plain.Section(a, b));
+                Assert.Equal(0, run[0].Distance, 6);
+                Assert.Equal(Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y)), run[^1].Distance, 6);
+                for (int i = 0; i < run.Length; i++)
+                {
+                    if (i > 0) Assert.True(run[i].Distance > run[i - 1].Distance);
+                    Assert.Equal(0.01 * run[i].X, run[i].Of(ux), 1e-9);
+                    Assert.Equal(-0.0025 * run[i].Y, run[i].Of(uy), 1e-9);
+                    Assert.Equal(10, run[i].Of(sx), 1e-6);
+                }
+            }
+
+            static (double, double) At(Node n) => (n.X, n.Y);
+        }
+
+        [Fact]
+        public void SectionShowsJumpsBetweenMaterials()
+        {
+            // two tubes on each other: the hoop stress jumps, the radial stress and the displacement do not
+            var m = Ring(0.5, 10, 30, 2, On(0, ConditionKind.Support, 0, 1), On(3, ConditionKind.Pressure, 5));
+            m.QuadraticElements = true;
+            m.Contours = m.Contours.Append(Rect(10, 0, 20, 2)).ToArray();
+            With(m, new Region(1, m.YoungModulus / 4, m.PoissonRatio)).Analyse();
+            var run = Assert.Single(m.Section((10, 1), (30, 1)));
+            int border = Enumerable.Range(1, run.Length - 1).Single(i => run[i].Distance == run[i - 1].Distance);
+            Assert.Equal((10, 1, 0), (Math.Round(run[border].Distance, 6), run[border - 1].Material, run[border].Material));
+            (double, double) Both(ResultType type) { var v = m.GetCornerValues(type, out _, out _); return (run[border - 1].Of(v), run[border].Of(v)); }
+            var (inner, outer) = Both(ResultType.SigmaZ);
+            Assert.True(outer > 2 * inner);
+            (inner, outer) = Both(ResultType.SigmaX);
+            Assert.Equal(inner, outer, 0.02);
+            (inner, outer) = Both(ResultType.Ux);
+            Assert.Equal(inner, outer, 12);
+            Assert.Equal(-5, run[0].Of(m.GetCornerValues(ResultType.SigmaX, out _, out _)), 0.05);
+
+            // along the border itself, all of it is in the first material
+            var along = Assert.Single(m.Section((20, 0), (20, 2)));
+            Assert.All(along, p => Assert.Equal(0, p.Material));
+            Assert.Equal(2, along[^1].Distance, 6);
+        }
+
         // Expected values: layered elastic theory with slip = shear stress / bond between the asphalt and the base.
         [Theory]
         [InlineData(100, 0.59017, 184.37, 180.23)]

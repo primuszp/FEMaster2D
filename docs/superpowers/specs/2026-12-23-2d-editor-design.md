@@ -71,6 +71,12 @@ and remove the slow assembly, solver and drawing code.
 - Refused: weight at an infinite edge, and any of these with a second wheel.
 - Checked against weight of layers, a rotating disc, a shrink fit (Lame), a rigid stamp on a half-space, and relaxation at constant and growing strain.
 
+**Tenth step: results along a line, tables**
+- `Model.Section` cuts the line with every element, so its points lie where the results have their bends; nothing is sampled. Two points at the border of materials.
+- `Chart` draws time and section alike; a value that is not a number is a gap.
+- `CsvExport` writes section, nodes and history with the separators of the user's settings.
+- Checked with a uniform strain along 300 lines (also through nodes and along edges), and with two tubes on each other.
+
 **Non-goals:** rotation of a rigid support, friction, opening of a border, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.
