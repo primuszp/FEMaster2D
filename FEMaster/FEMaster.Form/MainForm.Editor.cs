@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 using FEMaster.Core;
 using FEMaster.Form.Drawing;
@@ -24,7 +26,8 @@ namespace FEMaster.Form
         private Panel timeBar;
         private TrackBar timeSlider;
         private Label timeLabel;
-        private Chart history;
+        private Chart history, sectionChart;
+        private Panel sectionBar;
         private ToolStripItem undoItem, redoItem, meshItem;
         private string fileName;
         private bool isAnalysing;
@@ -44,6 +47,7 @@ namespace FEMaster.Form
                 statusLabel.Text = message;
             };
             editTool.SelectionChanged += OnSelectionChanged;
+            editTool.SectionChanged += UpdateSection;
             editTool.AskLoad = AskLoad;
             scene.Attach(editTool);
 
@@ -82,6 +86,7 @@ namespace FEMaster.Form
             Controls.SetChildIndex(viewport, 0);
             Controls.SetChildIndex(side, 1);
             BuildTimeBar();
+            BuildSectionBar();
 
             viewport.KeyDown += OnViewportKeyDown;
             viewport.MouseMove += (s, e) =>
@@ -126,6 +131,57 @@ namespace FEMaster.Form
             Controls.SetChildIndex(timeBar, 1);
         }
 
+        // Below the drawing, while there is a line and results.
+        private void BuildSectionBar()
+        {
+            sectionChart = new Chart { Dock = DockStyle.Fill };
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(110), FlowDirection = FlowDirection.TopDown, Padding = new Padding(4) };
+            Button save = Theme.Button("Save CSV...", DialogResult.None), close = Theme.Button("Close", DialogResult.None);
+            save.Click += (s, e) => SaveSection();
+            close.Click += (s, e) => editTool.SetSection(null);
+            buttons.Controls.Add(save);
+            buttons.Controls.Add(close);
+            sectionBar = new Panel { Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(170), BackColor = Theme.Bar, Visible = false };
+            sectionBar.Controls.Add(sectionChart);
+            sectionBar.Controls.Add(buttons);
+            Controls.Add(sectionBar);
+            Controls.SetChildIndex(sectionBar, 1);
+        }
+
+        private List<SectionPoint[]> CutModel() => editTool.Section is { } line ? model.Section(line.A, line.B) : new List<SectionPoint[]>();
+
+        private void UpdateSection()
+        {
+            bool isShown = sectionBar.Visible = model.HasResults && editTool.Section != null;
+            if (!isShown) return;
+            var type = meshEntity.ShowResult;
+            var runs = CutModel();
+            string title = runs.Count == 0 ? "The line does not cross the body" : type == ResultType.None ? "Pick a result to see it along the line A - B" : $"{Names.Of(type, model)} along A - B";
+            var values = type == ResultType.None ? null : model.GetCornerValues(type, out _, out _);
+            sectionChart.Display(title, values == null ? Array.Empty<(double, double)>()
+                : runs.SelectMany(r => r.Select(p => (p.Distance, p.Of(values))).Append((r[^1].Distance, double.NaN))).ToArray());
+        }
+
+        private void SaveSection() => SaveTable("section", w => CsvExport.Section(w, model, CutModel(), CultureInfo.CurrentCulture));
+
+        private void SaveTable(string name, Action<TextWriter> write)
+        {
+            using (var dialog = new SaveFileDialog { Filter = "CSV Files (*.csv)|*.csv", DefaultExt = "csv", FileName = $"{Path.GetFileNameWithoutExtension(fileName ?? "model")}-{name}.csv" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    // Excel needs the mark at the start to read the Greek letters
+                    using (var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true))) write(writer);
+                    statusLabel.Text = "Saved " + Path.GetFileName(dialog.FileName);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MessageBox.Show(ex.Message, "Save Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
         private void UpdateTime()
         {
             bool hasTime = timeBar.Visible = model.TimeSteps.Length > 1;
@@ -140,6 +196,7 @@ namespace FEMaster.Form
         // The shown result at the selected node, or the largest displacement.
         private void UpdateHistory()
         {
+            UpdateSection();
             if (model.TimeSteps.Length < 2) return;
             var type = meshEntity.ShowResult;
             if (editTool.Selection.Count == 1 && type != ResultType.None)
@@ -176,6 +233,18 @@ namespace FEMaster.Form
             foreach (ResultType type in Enum.GetValues(typeof(ResultType)))
                 showMenu.DropDownItems.Add(new ToolStripMenuItem("", null, OnShowResultClick) { Tag = type });
 
+            var section = new ToolStripMenuItem("Save S&ection as CSV...", null, (s, e) => SaveSection());
+            var nodes = new ToolStripMenuItem("Save &All Nodes as CSV...", null, (s, e) => SaveTable("nodes", w => CsvExport.Nodes(w, model, CultureInfo.CurrentCulture)));
+            var times = new ToolStripMenuItem("Save &History of Selected Node as CSV...", null, (s, e) =>
+                SaveTable($"node{editTool.Selection.First() + 1}", w => CsvExport.History(w, model, editTool.Selection.First(), CultureInfo.CurrentCulture)));
+            resultsMenu.DropDownItems.AddRange(new ToolStripItem[] { new ToolStripSeparator(), section, nodes, times });
+            resultsMenu.DropDownOpening += (s, e) =>
+            {
+                nodes.Enabled = model.HasResults;
+                section.Enabled = model.HasResults && editTool.Section != null;
+                times.Enabled = model.TimeSteps.Length > 1 && editTool.Selection.Count == 1;
+            };
+
             statusStrip.Items.Insert(1, coordinateLabel);
         }
 
@@ -205,6 +274,7 @@ namespace FEMaster.Form
                 ModeButton(EditMode.Rectangle, "Rectangle", "Click two opposite corners." + hole),
                 ModeButton(EditMode.Circle, "Circle", "Click the center, then a point of the circle." + hole),
                 ModeButton(EditMode.Material, "Material", "Click inside a shape, then set Own material in the panel on the right."),
+                ModeButton(EditMode.Section, "Section", "Click two points to see the results along the line between them. Needs a finished analysis."),
                 ModeButton(EditMode.Fixed, "Fixed", "Fix in both directions." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
@@ -369,6 +439,7 @@ namespace FEMaster.Form
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 fileName = null;
+                editTool.SetSection(null);
                 editor.Open(dialog.Model);
             }
             FitToView();
@@ -393,6 +464,7 @@ namespace FEMaster.Form
                 return;
             }
             fileName = path;
+            editTool.SetSection(null);
             editor.Open(loaded);
             FitToView();
             statusLabel.Text = "Ready";

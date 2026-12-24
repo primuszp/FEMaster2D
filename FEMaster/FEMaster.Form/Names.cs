@@ -24,6 +24,10 @@ namespace FEMaster.Form
         public static (string X, string Y) Axes(Model m)
             => m.HasTwoWheels ? ("x", "z") : m.ProblemType == ProblemTypes.Axisymmetric ? ("r", "z") : ("x", "y");
 
+        /// <summary>Name of a material by its index in <see cref="Model.Materials"/>.</summary>
+        public static string Material(int index, Model m)
+            => index == 0 ? "project" : index <= m.Layers.Length ? $"layer {index}" : $"outline {m.Regions[index - m.Layers.Length - 1].Contour + 1}";
+
         public static string Of(ProblemTypes type) => type switch
         {
             ProblemTypes.PlaneStress => "Plane stress",

@@ -50,6 +50,11 @@ namespace FEMaster.Form
                         g.DrawRectangle(pen, 4, 6, 24, 20);
                         using (var other = new SolidBrush(Theme.Heat)) g.FillEllipse(other, 10, 10, 12, 12);
                         break;
+                    case EditMode.Section:
+                        g.FillRectangle(fill, 4, 4, 24, 24);
+                        using (var line = new Pen(Theme.Highlight, 2) { DashStyle = DashStyle.Dash }) g.DrawLine(line, 16, 2, 16, 30);
+                        using (var line = new Pen(Theme.Text, 1.8f)) g.DrawCurve(line, Points(17, 6, 26, 12, 19, 20, 24, 27));
+                        break;
                     case EditMode.Fixed:
                         g.FillRectangle(fill, 5, 5, 22, 14);
                         Glyphs.Ground(g, new PointF(4, 20), new PointF(28, 20), down, Theme.Support, 1.2f);
