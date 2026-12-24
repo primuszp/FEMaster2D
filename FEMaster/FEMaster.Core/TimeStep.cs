@@ -5,6 +5,9 @@ namespace FEMaster.Core
     /// <summary>Results at one moment; an elastic model has only one. For the arrays see the properties of <see cref="Model"/>.</summary>
     public sealed record TimeStep(double Time, bool IsLoaded, double[] Deformations, double[] Reactions, double[] CornerStrains, double[] CornerStresses, double[] Temperatures)
     {
+        /// <summary>How to read the displacements where materials slide on each other; null if nothing slides.</summary>
+        public Split Split { get; init; }
+
         public double LargestDisplacement
         {
             get

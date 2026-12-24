@@ -246,6 +246,40 @@ namespace FEMaster.Tests
         }
 
         [Fact]
+        public void SlidingLayersAreDrawnApart()
+        {
+            tool.Mode = EditMode.Rectangle;
+            Click(0, 0); Click(100, 50);
+            editor.Apply(m =>
+            {
+                m.Layers = new[] { new Layer(25, 100, 0.3) { Bond = 0 } };
+                m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), new Condition(ConditionKind.Support, 0, 3, 0, 1, 1), new Condition(ConditionKind.Force, 0, 1, 1, 9e6, 0) };
+                MeshGenerator.Generate(m);
+            });
+            editor.Model.Analyse();
+            mesh.AutoScaleDeformationZoom();
+            Paint().Dispose();
+            var m = editor.Model;
+            Assert.Equal(m.EntriesNo, mesh.NodeScreen.Length);
+            int right = Enumerable.Range(0, m.NodesNo).Single(i => m.Nodes[i].X == 100 && m.Nodes[i].Y == 25);
+            int copy = m.NodesNo + Array.IndexOf(m.Split.Origins, right);
+            double apart = (m.GetDeformationX(right) - m.GetDeformationX(copy)) * mesh.DeformationZoom * viewport.Zoom;
+            Assert.True(Math.Abs(apart) > 1, $"{apart} pixels");
+            Assert.Equal(apart, mesh.NodeScreen[right].X - mesh.NodeScreen[copy].X, 0.01);
+            Assert.Equal(Math.Abs(m.GetDeformationX(right) - m.GetDeformationX(copy)), m.SlipAt(right).Value, 0.02 * m.SlipAt(right).Value);
+            tool.SelectAll(); // the copies cannot be selected
+            Assert.Equal(m.NodesNo, tool.Selection.Count);
+            tool.Mode = EditMode.Select;
+            Drag(-50, -50, 150, 100);
+            Assert.True(tool.Selection.Max() < m.NodesNo);
+
+            editor.Apply(x => x.Thickness = 2); // the results are gone, and the next drawing knows
+            mesh.FindElement(new PointF(300, 300));
+            Paint().Dispose();
+            Assert.Equal(m.NodesNo, mesh.NodeScreen.Length);
+        }
+
+        [Fact]
         public void ZoomingFarIntoLayersStaysFast()
         {
             var m = CoreTests.Meshed(500, CoreTests.Rect(0, 0, 3000, 3000));

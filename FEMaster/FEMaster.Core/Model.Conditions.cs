@@ -114,15 +114,16 @@ namespace FEMaster.Core
                     fx = -x * (b.Y - a.Y) * inward;
                     fy = x * (b.X - a.X) * inward;
                 }
-                if (mesh?.Side(e.A, e.B) is { Length: 3 } side)
+                int[] side = mesh?.Side(e.A, e.B) ?? new[] { e.A, e.B };
+                if (side.Length == 3)
                 {
                     // the same uniform traction, shared by three nodes
                     double middle = (shareA + shareB) * 2 / 3;
                     (shareA, shareB) = ((2 * shareA - shareB) / 3, (2 * shareB - shareA) / 3);
                     Add(side[2], fx * middle, fy * middle);
                 }
-                Add(e.A, fx * shareA, fy * shareA);
-                Add(e.B, fx * shareB, fy * shareB);
+                Add(side[0], fx * shareA, fy * shareA);
+                Add(side[1], fx * shareB, fy * shareB);
             }
             return forces;
 
@@ -153,7 +154,7 @@ namespace FEMaster.Core
                 if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature) continue;
                 if (c.Kind == ConditionKind.Support)
                 {
-                    var nodes = c.IsPoint ? NodesOn(outline, c.First, 0, boundary)
+                    var nodes = c.IsPoint ? NodesOn(outline, c.First, 0, boundary).SelectMany(mesh.AllOf)
                         : EdgesOn(outline, c.First, c.Count, boundary).SelectMany(e => mesh.Side(e.A, e.B));
                     foreach (int n in nodes)
                     {

@@ -548,6 +548,152 @@ namespace FEMaster.Tests
             Assert.InRange(strain / 183.9e-6, 0.97, 1.03);
         }
 
+        // Expected values: layered elastic theory with slip = shear stress / bond between the asphalt and the base.
+        [Theory]
+        [InlineData(100, 0.59017, 184.37, 180.23)]
+        [InlineData(1, 0.61768, 207.70, 14.31)]
+        [InlineData(0.1, 0.68273, 238.13, -163.64)]
+        [InlineData(0, 0.73209, 252.10, -238.19)]
+        public void BondOfThePavementLayersAgreesWithTheory(double bond, double deflection, double asphalt, double below)
+        {
+            var m = Sample("pavement");
+            m.Layers = m.Layers.Select((l, i) => i == 0 ? l with { Bond = bond, MeshSize = 20 } : l).ToArray();
+            MeshGenerator.Generate(m);
+            m.Analyse();
+            Assert.Equal(-1, m.GetDeformationY(NodesWhere(m, n => n.X == 0 && n.Y == 0).Single()) / deflection, 0.01);
+            var strain = m.GetCornerValues(ResultType.EpsilonX, out _, out _);
+            double At(int material) => Enumerable.Range(0, strain.Length).Where(i =>
+                { var n = Corner(m, i); return n.X == 0 && n.Y == -150 && m.MaterialOf(i / 3) == material; }).Average(i => strain[i]) * 1e6;
+            Assert.Equal(asphalt, At(0), 0.01 * asphalt);
+            Assert.Equal(below, At(1), 0.01 * asphalt);
+        }
+
+        private static Node Corner(Model m, int i)
+        {
+            var e = m.Elements[i / 3];
+            return m.Nodes[(i % 3 == 0 ? e.Node1 : i % 3 == 1 ? e.Node2 : e.Node3) - 1];
+        }
+
+        [Fact]
+        public void TwoWheelsAddUpOnSlidingLayers()
+        {
+            Model Pavement(double spacing)
+            {
+                var p = Sample("pavement");
+                p.Layers = p.Layers.Select(l => l with { Bond = 0.5 }).ToArray();
+                p.WheelSpacing = spacing;
+                p.Analyse();
+                return p;
+            }
+            Model one = Pavement(0), two = Pavement(360);
+            int middle = NodesWhere(one, n => n.X == 0 && n.Y == -150).Single();
+            Assert.Equal(two.EntriesNo, one.EntriesNo);
+            Assert.Equal(2, one.Split.Origins.Count(o => one.Nodes[o].X == 0));
+            // at the first wheel the second one adds what the first one does 360 away
+            var far = NodesWhere(one, n => n.Y == -150 && Math.Abs(n.X - 360) < 25).OrderBy(n => one.Nodes[n].X).ToList();
+            double At(Func<int, double> value)
+            {
+                int b = far.First(n => one.Nodes[n].X >= 360), a = far.Last(n => one.Nodes[n].X <= 360);
+                double t = a == b ? 0 : (360 - one.Nodes[a].X) / (one.Nodes[b].X - one.Nodes[a].X);
+                return value(a) * (1 - t) + value(b) * t;
+            }
+            int CopyOf(int n) => one.NodesNo + Array.IndexOf(one.Split.Origins, n);
+            Assert.Equal(one.GetDeformationY(middle) + At(one.GetDeformationY), two.GetDeformationY(middle), 1e-6);
+            Assert.Equal(-At(one.GetDeformationX), two.GetDeformationX(middle), 1e-6);
+            Assert.Equal(-At(n => one.GetDeformationX(CopyOf(n))), two.GetDeformationX(CopyOf(middle)), 1e-6);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void SlidingBarsBendAsTwoBars(bool quadratic, bool region)
+        {
+            // cantilever of two equal bars on each other
+            double Deflection(double? bond)
+            {
+                var m = new Model { YoungModulus = 1000, PoissonRatio = 0, MeshSize = 0.25, QuadraticElements = quadratic, Contours = new[] { Rect(0, 0, 40, 2) } };
+                m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 3, 1, 1, 1), new Condition(ConditionKind.Force, 0, 1, 1, 0, -0.01) };
+                if (region)
+                {
+                    m.Contours = m.Contours.Append(Rect(0, 0, 40, 1)).ToArray();
+                    m.Regions = new[] { new Region(1, 1000, 0) { Bond = bond } };
+                }
+                else m.Layers = new[] { new Layer(1, 1000, 0) { Bond = bond } };
+                MeshGenerator.Generate(m);
+                m.Analyse();
+                Assert.Equal(bond != null, m.Split != null);
+                // both bars are held and loaded
+                Assert.Equal(1, m.Reactions.Where((_, i) => i % 2 == 1).Sum() / 0.01, 1e-5);
+                return -m.Deformations.Min();
+            }
+            const double load = 0.01, l = 40, e = 1000;
+            double bonded = load * l * l * l / (3 * e * 8 / 12), free = load * l * l * l / (3 * e * 2 / 12);
+            double tolerance = quadratic ? 0.01 : 0.11; // constant strain is too stiff in bending, with four elements over a bar
+            Assert.Equal(1, Deflection(null) / bonded, tolerance);
+            Assert.Equal(1, Deflection(0) / free, tolerance);
+            Assert.Equal(1, Deflection(1e6) / Deflection(null), 0.001);
+            // composite beam with an elastic bond k: the free part of the slip fades along the length with alpha
+            double k = 0.5, alpha = Math.Sqrt(k * (2 / e + 1 / (e * 2 / 12)));
+            double extra = (free - bonded) * 3 / (alpha * alpha * l * l) * (1 - Math.Tanh(alpha * l) / (alpha * l));
+            Assert.Equal(1, Deflection(k) / (bonded + extra), tolerance);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ARoundPinTurnsInItsHole(bool quadratic)
+        {
+            const double r = 5, k = 2, force = 30, arm = 4;
+            var m = new Model { YoungModulus = 1e7, MeshSize = 1, Thickness = 2, QuadraticElements = quadratic, Contours = new[] { Rect(-10, -10, 10, 10), Circle(0, 0, r), Rect(-2, -2, 2, 2) } };
+            m.Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 4, 1, 1), new Condition(ConditionKind.Force, 2, 1, 1, 0, force), new Condition(ConditionKind.Force, 2, 3, 1, 0, -force) };
+            With(m, new Region(1, 1e7, 0.3) { Bond = k }).Analyse();
+            double slip = force * arm / (k * 2 * Math.PI * r * r * 2);
+            foreach (int n in m.Split.Origins) Assert.Equal(1, m.SlipAt(n).Value / slip, 0.03);
+
+            // without friction nothing stops it
+            m.Regions = m.Regions.Select(q => q with { Bond = 0 }).ToArray();
+            m.Conditions = m.Conditions.Take(1).Concat(new[] { new Condition(ConditionKind.Pressure, 2, 0, 4, 1, 0) }).ToArray();
+            Exception problem = Record.Exception(() => m.Analyse());
+            Assert.True(problem is InvalidOperationException || m.Deformations.All(double.IsFinite));
+        }
+
+        [Fact]
+        public void BondWorksWithTimeTemperatureAndFiles()
+        {
+            Model Blocks(double e, PronyTerm[] terms, double time) => new Model
+            {
+                YoungModulus = e, PoissonRatio = 0.2, MeshSize = 1, QuadraticElements = true, Contours = new[] { Rect(0, 0, 10, 4) }, Relaxation = terms, AnalysisTime = time,
+                Layers = new[] { new Layer(2, e, 0.2) { Bond = 3.5, Relaxation = terms } },
+                Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), new Condition(ConditionKind.Force, 0, 2, 1, 20, -30) }
+            };
+            Model soft = With(Blocks(50, Array.Empty<PronyTerm>(), 0)), creeping = With(Blocks(100, new[] { new PronyTerm(0.5, 1) }, 200));
+            soft.Analyse();
+            creeping.Analyse();
+            creeping.ShowTimeStep(creeping.TimeSteps.Length - 1);
+            for (int i = 0; i < soft.Deformations.Length; i++) Assert.Equal(soft.Deformations[i], creeping.Deformations[i], 1e-3); // out of 0.5; the springs across do not relax
+
+            var text = new StringWriter();
+            soft.Regions = Array.Empty<Region>();
+            soft.Contours = soft.Contours.Append(Rect(1, 1, 2, 2)).ToArray();
+            soft.Regions = new[] { new Region(1, 5, 0) { Bond = 0 } };
+            soft.Write(text);
+            var back = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
+            Assert.Equal((3.5, 0.0), (back.Layers.Single().Bond, back.Regions.Single().Bond));
+            soft.Layers = new[] { new Layer(2, 50, 0.2) { Bond = -1 } };
+            Assert.Throws<InvalidOperationException>(() => soft.ValidateMaterial());
+
+            // a hot upper layer that slides freely is not stressed
+            var hot = Blocks(100, Array.Empty<PronyTerm>(), 0);
+            hot.Layers = new[] { new Layer(2, 100, 0.2) { Bond = 0, Thermal = new Thermal(1, 0, 0, 0, 0, 0) } };
+            hot.Thermal = new Thermal(1, 0, 0.01, 0, 0, 0);
+            hot.Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 1, 1, 1), new Condition(ConditionKind.Support, 0, 3, 0, 1, 0),
+                new Condition(ConditionKind.Temperature, 0, 0, 1, 10, 1), new Condition(ConditionKind.Temperature, 0, 2, 1, 10, 1) };
+            With(hot).Analyse();
+            Assert.Equal(1.0, hot.Deformations.Where((_, i) => i % 2 == 0).Max(), 4); // 10 long, 10 degrees, 0.01
+            for (int i = 0; i < hot.ElementsNo; i++) Assert.Equal(0, hot.GetElementValue(ResultType.VonMises, i), 4);
+        }
+
         // Expected values: layered elastic theory away from the axis, for two wheels with 360 between their centers.
         [Theory]
         [InlineData(false, 0.03)]

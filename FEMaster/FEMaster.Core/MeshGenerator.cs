@@ -94,6 +94,17 @@ namespace FEMaster.Core
             }
         }
 
+        private const double SmoothTurn = 20 * Math.PI / 180; // edges that turn less belong to one curve
+
+        /// <summary>True if the outline has a corner at this point, false if it is a part of a curve or a straight line.</summary>
+        public static bool IsCorner((double X, double Y)[] outline, int i)
+        {
+            int n = outline.Length;
+            var (a, b, c) = (outline[(i + n - 1) % n], outline[i], outline[(i + 1) % n]);
+            double ux = b.X - a.X, uy = b.Y - a.Y, vx = c.X - b.X, vy = c.Y - b.Y;
+            return Math.Abs(Math.Atan2(ux * vy - uy * vx, ux * vx + uy * vy)) > SmoothTurn;
+        }
+
         private static bool FoldsBack((double X, double Y) a, (double X, double Y) b, (double X, double Y) c, (double X, double Y) d)
         {
             var (p, corner, q) = b == c ? (a, b, d) : (c, a, b);

@@ -23,6 +23,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Infinite edges for ground that goes on beyond the model
   - Generate the mesh from the outlines; it follows when an outline point is moved
   - Any outline can have its own material and element size: bushings, glued joints, reinforcement, bodies side by side
+  - Bond between layers and around shapes, from full to free sliding
   - Horizontal layers with their own material and element size; the mesh follows their borders
   - Move or delete nodes, edit supports, loads and material, with undo and redo
   - Load and save FEM models with node coordinates, triangular elements, boundary conditions, and applied loads
@@ -130,11 +131,18 @@ In plane problems a load that is not balanced has no finite displacement in an i
 **Several materials:** draw a shape in or beside another one, choose the **Material** tool, click inside the shape and set *Own material* to True
 in the panel on the right; then give its values. Until then a shape inside another one is a hole. Shapes may share edges, so a strip can run
 right across a body, but they must not cross. Where shapes lie on each other, the smaller one counts; a shape inside a filled one is a hole again.
-The materials are fully bonded. Supports and loads act on the surface only, not on an edge between two materials.
+Supports and loads act on the surface only, not on an edge between two materials.
 
 ![Glued plate with a bushing](assets/materials.png)
 
 **Layers:** open *Layers* in the panel on the right. Each layer runs from its *Top* (y) down to the next one; the project material fills what is above.
+
+**Bond:** materials are fully bonded until you enter a *Bond*: *Bond at the top* of a layer in *Layers*, or *Bond* of a shape with its own material,
+for all of its border. It is the shear stress that makes the two sides slip by one unit of length, in MPa/mm for example; 0 = slides freely,
+empty = fully bonded. The two sides never open or overlap, and there is no friction that depends on the pressure. At a selected node the status bar
+shows the slip; its displacement is that of the upper layer, or of the material around the shape. The bond itself does not creep or depend on temperature.
+
+![Asphalt with a weak bond to the base](assets/layer-bond.png)
 
 **Viscoelastic materials:** Young's modulus is the stiffness at the instant of loading. Each *Relaxation* term is a share of it that fades
 away as `exp(-t / relaxation time)`: `E(t) = E * (1 - sum of shares + sum of share * exp(-t / time))`. The shares must stay below 1 in total,
@@ -174,7 +182,7 @@ The right mouse button pans, the wheel zooms, Esc returns to selection and Del d
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
 outlines with their own material in `%!region` (outline number from 0, E, nu, element size),
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
-thermal data in `%!thermal` (numbered in the same way) and `%!temperature`,
+thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` (also),
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 

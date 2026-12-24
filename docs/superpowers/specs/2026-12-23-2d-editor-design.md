@@ -58,6 +58,12 @@ and remove the slow assembly, solver and drawing code.
 - Loads, supports and temperatures act only on the parts of an edge with the body on one side.
 - Checked against two tubes on each other (Lame) in all three problem types, a strip in series, and an insert of the same material.
 
-**Non-goals:** contact or sliding between materials, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
+**Eighth step: bond between materials**
+- `Material.Bond`: shear stress per unit of slip, at the top of a layer or around an outline; null = fully bonded, and then nothing changes in the solver.
+- `SolverMesh` splits the nodes along such borders; `Split` tells the results which element corner moves with which copy. The model's mesh stays whole.
+- `Model.Bond.cs` joins each pair of nodes with a spring along the border and a stiff one across it. On smooth outlines the direction turns evenly, so a round pin can turn.
+- Checked against layered elastic theory with slip (four bonds), the composite beam with an elastic joint, and a pin under a torque.
+
+**Non-goals:** friction, opening of a border, curved elements, DXF import, inertia, plastic strain, time curves on single nodes, heat exchange with air, elastic moduli that depend on temperature.
 
 **Order of work:** core + tests, drawing, editor UI, check in the running program.

@@ -16,7 +16,7 @@ namespace FEMaster.Form.Drawing
         private RasterLayer layer;
         private float uiScale = 1;
         private object layerKey;
-        private Model edgesOf;
+        private (object, object) edgesOf;
         private (int A, int B)[] edges;
 
         public ResultType ShowResult    { get; set; } = ResultType.VonMises;
@@ -31,7 +31,7 @@ namespace FEMaster.Form.Drawing
 
         public int SelectedElement { get; set; } = -1;
 
-        /// <summary>Screen position of the nodes as last drawn.</summary>
+        /// <summary>Screen position of the nodes as last drawn, then of their copies where materials slide.</summary>
         public PointF[] NodeScreen { get; private set; } = Array.Empty<PointF>();
 
         private bool DrawsDeformed => model.HasResults && ShowDeformed;
@@ -123,11 +123,12 @@ namespace FEMaster.Form.Drawing
 
         private PointF[] Project(Canvas canvas, double zoom)
         {
-            var points = new PointF[model.NodesNo];
+            var points = new PointF[model.EntriesNo];
             for (int i = 0; i < points.Length; i++)
-                points[i] = canvas.WorldToScreen(new Point2D(
-                    model.Nodes[i].X + model.GetDeformationX(i) * zoom,
-                    model.Nodes[i].Y + model.GetDeformationY(i) * zoom));
+            {
+                var node = model.Nodes[model.Split?.OriginOf(i) ?? i];
+                points[i] = canvas.WorldToScreen(new Point2D(node.X + model.GetDeformationX(i) * zoom, node.Y + model.GetDeformationY(i) * zoom));
+            }
             return points;
         }
 
@@ -135,8 +136,7 @@ namespace FEMaster.Form.Drawing
         {
             for (int i = 0; i < model.ElementsNo; i++)
             {
-                var e = model.Elements[i];
-                int a = e.Node1 - 1, b = e.Node2 - 1, c = e.Node3 - 1;
+                int a = model.EntryOf(i * 3), b = model.EntryOf(i * 3 + 1), c = model.EntryOf(i * 3 + 2);
                 int region = regions?.Length > 0 ? model.MaterialOf(i) - model.Layers.Length - 1 : -1;
                 if (corners == null) layer.FillTriangle(points[a], points[b], points[c], 0, 0, 0, region >= 0 ? regions[region] : scale);
                 else layer.FillTriangle(points[a], points[b], points[c], corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2], scale);
@@ -145,18 +145,18 @@ namespace FEMaster.Form.Drawing
 
         private void DrawEdges(PointF[] points, Color color)
         {
-            if (!ReferenceEquals(edgesOf?.Elements, model.Elements))
+            if (edgesOf != (model.Elements, model.Split))
             {
                 // each inner edge is drawn once, not once per element
                 var unique = new HashSet<(int, int)>();
-                foreach (var e in model.Elements)
+                for (int i = 0; i < model.ElementsNo * 3; i += 3)
                 {
-                    Add(e.Node1 - 1, e.Node2 - 1);
-                    Add(e.Node2 - 1, e.Node3 - 1);
-                    Add(e.Node3 - 1, e.Node1 - 1);
+                    Add(model.EntryOf(i), model.EntryOf(i + 1));
+                    Add(model.EntryOf(i + 1), model.EntryOf(i + 2));
+                    Add(model.EntryOf(i + 2), model.EntryOf(i));
                 }
                 edges = unique.ToArray();
-                edgesOf = model;
+                edgesOf = (model.Elements, model.Split);
 
                 void Add(int a, int b) => unique.Add(a < b ? (a, b) : (b, a));
             }
@@ -172,11 +172,10 @@ namespace FEMaster.Form.Drawing
 
         public int FindElement(PointF p)
         {
-            if (NodeScreen.Length != model.NodesNo) return -1;
+            if (NodeScreen.Length != model.EntriesNo) return -1;
             for (int i = model.ElementsNo - 1; i >= 0; i--)
             {
-                var e = model.Elements[i];
-                PointF a = NodeScreen[e.Node1 - 1], b = NodeScreen[e.Node2 - 1], c = NodeScreen[e.Node3 - 1];
+                PointF a = NodeScreen[model.EntryOf(i * 3)], b = NodeScreen[model.EntryOf(i * 3 + 1)], c = NodeScreen[model.EntryOf(i * 3 + 2)];
                 if (PointInTriangle(p.X, p.Y, a.X, a.Y, b.X, b.Y, c.X, c.Y)) return i;
             }
             return -1;
@@ -187,7 +186,7 @@ namespace FEMaster.Form.Drawing
         {
             int best = -1;
             float limit = radius * radius;
-            for (int i = 0; i < NodeScreen.Length; i++)
+            for (int i = 0; i < Math.Min(NodeScreen.Length, model.NodesNo); i++)
             {
                 float dx = NodeScreen[i].X - p.X, dy = NodeScreen[i].Y - p.Y;
                 if (dx * dx + dy * dy > limit) continue;
@@ -248,8 +247,7 @@ namespace FEMaster.Form.Drawing
 
         private void DrawSelectedElement(Graphics g)
         {
-            var e = model.Elements[SelectedElement];
-            var pts = new[] { SymbolAt(e.Node1 - 1), SymbolAt(e.Node2 - 1), SymbolAt(e.Node3 - 1) };
+            var pts = Enumerable.Range(SelectedElement * 3, 3).Select(i => SymbolAt(model.EntryOf(i))).ToArray();
             using (var fill = new SolidBrush(Color.FromArgb(80, 255, 220, 0)))
             using (var pen  = new Pen(Color.Gold, 2f))
             {
