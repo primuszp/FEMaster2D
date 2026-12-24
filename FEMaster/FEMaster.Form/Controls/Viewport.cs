@@ -8,10 +8,12 @@ namespace FEMaster.Form.Controls
     public sealed partial class Viewport : UserControl
     {
         private Point mouse;
+        private double fitted = 1;
 
         /// <summary>Pixels for each unit of the model.</summary>
         public double Zoom { get; set; } = 1;
 
+        /// <summary>Pixels from the origin of the model to the center of the view, which stays when the size changes.</summary>
         public double TranslateX { get; set; }
         public double TranslateY { get; set; }
 
@@ -43,21 +45,35 @@ namespace FEMaster.Form.Controls
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            double zoom = Zoom * (e.Delta > 0 ? 1.1 : 0.9);
-            if (e.Delta == 0 || zoom < 0.0005 || zoom > 2000) return;
+            if (e.Delta != 0) ZoomAt(e.Location, e.Delta > 0 ? 1.1 : 0.9);
+        }
 
-            // Keep the world point under the mouse stable while zooming.
-            var (x, y) = ScreenToWorld(e.Location);
+        /// <summary>Puts a point of the model in the center. The wheel zooms from here, whatever the size of the model.</summary>
+        public void Show(double x, double y, double zoom)
+        {
+            Zoom = fitted = zoom;
+            TranslateX = x * zoom;
+            TranslateY = -y * zoom;
+            Invalidate();
+        }
+
+        /// <summary>Zooms while the point of the model under the mouse stays in its place.</summary>
+        public void ZoomAt(Point location, double factor)
+        {
+            double zoom = Zoom * factor;
+            if (zoom < fitted * 1e-5 || zoom > fitted * 1e5) return;
+
+            var (x, y) = ScreenToWorld(location);
             Zoom = zoom;
-            TranslateX = x * zoom - e.X;
-            TranslateY = (Height - y) * zoom - e.Y;
+            TranslateX = x * zoom + Width / 2.0 - location.X;
+            TranslateY = Height / 2.0 - y * zoom - location.Y;
             Invalidate();
         }
 
         public PointF WorldToScreen((double X, double Y) point)
-            => new PointF((float)(point.X * Zoom - TranslateX), (float)((Height - point.Y) * Zoom - TranslateY));
+            => new PointF((float)(Width / 2.0 + point.X * Zoom - TranslateX), (float)(Height / 2.0 - point.Y * Zoom - TranslateY));
 
         public (double X, double Y) ScreenToWorld(PointF point)
-            => ((point.X + TranslateX) / Zoom, (Height * Zoom - point.Y - TranslateY) / Zoom);
+            => ((point.X - Width / 2.0 + TranslateX) / Zoom, (Height / 2.0 - point.Y - TranslateY) / Zoom);
     }
 }

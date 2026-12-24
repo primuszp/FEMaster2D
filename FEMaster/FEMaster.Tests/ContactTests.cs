@@ -92,6 +92,83 @@ namespace FEMaster.Tests
             }
         }
 
+        private static (double, double)[] Circle(double radius, int sides)
+            => Enumerable.Range(0, sides).Select(i => (radius * Math.Cos(2 * Math.PI * i / sides), radius * Math.Sin(2 * Math.PI * i / sides))).ToArray();
+
+        // Lame: pressure = E * overlap * (b^2 - a^2) / (2 a b^2) for a solid shaft of radius a in a hub of radius b, made of the same material.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PressFitHasTheKnownPressure(bool sixNodes)
+        {
+            const double E = 1000, a = 1, b = 2, overlap = 0.001, height = 1;
+            double pressure = E * overlap * (b * b - a * a) / (2 * a * b * b);
+            void Check(Model m, int hub)
+            {
+                Assert.Null(m.Failure);
+                var shares = Enumerable.Range(0, m.ElementsNo).Where(i => m.MaterialOf(i) != hub).Select(i => m.GetElementValue(ResultType.SigmaX, i) / -pressure).ToList();
+                Assert.InRange(shares.Average(), 0.97, 1.03);
+                Assert.All(shares, share => Assert.InRange(share, 0.9, 1.1));
+            }
+            Model Ring(double friction, double pull, double smaller) => Solve(new Model
+            {
+                ProblemType = ProblemTypes.Axisymmetric, YoungModulus = E, PoissonRatio = 0, MeshSize = 0.2, AnalysisTime = pull == 0 ? 0 : 1, Contours = new[] { Rect(0, 0, a, height), Rect(a, 0, b, height) },
+                Regions = new[] { new Region(1, E, 0) { Friction = friction, Gap = smaller } }, Curves = pull == 0 ? Array.Empty<TimeCurve>() : new[] { new TimeCurve("pull", 0, new[] { (0.0, 0.0), (1, 1) }) },
+                Conditions = new[] { On(ConditionKind.Support, 0, 0, 0, pull == 0 ? 1 : 0), On(ConditionKind.Support, 1, 0, 0, 1) }.Where(c => c.Y != 0)
+                    .Concat(pull == 0 ? Array.Empty<Condition>() : new[] { On(ConditionKind.Force, 0, 2, 0, pull) with { Curve = 1 } }).ToArray()
+            }, sixNodes);
+            Check(Ring(0, 0, -overlap), 1);
+            Check(Ring(0.3, 0, -overlap), 1);
+            double holds = 0.3 * pressure * 2 * Math.PI * a * height;
+            Assert.Null(Ring(0.3, 0.95 * holds, -overlap).Failure);
+            Assert.NotNull(Ring(0.3, 1.05 * holds, -overlap).Failure);
+
+            Check(Solve(new Model
+            {
+                YoungModulus = E, PoissonRatio = 0.3, MeshSize = 0.2, Contours = new[] { Circle(b, 64), Circle(a, 64) },
+                Regions = new[] { new Region(1, E, 0.3) { Friction = 0.2, Gap = -overlap } },
+                Conditions = new[] { new Condition(ConditionKind.Support, 0, 0, 0, 1, 1), new Condition(ConditionKind.Support, 0, 32, 0, 0, 1) }
+            }, sixNodes), 0);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void GapClosesBeforeThePartsPress(bool sixNodes)
+        {
+            foreach (double push in new[] { 0.005, 0.03 }) // less and more than the gap
+            {
+                Model Pushed(double gap) => Solve(new Model
+                {
+                    YoungModulus = 1000, PoissonRatio = 0, MeshSize = 0.5, Contours = new[] { Rect(0, 0, 2, 4) }, Layers = new[] { new Layer(2, 1000, 0) { Friction = 0.3, Gap = gap } },
+                    Conditions = new[] { On(ConditionKind.Support, 0, 0, 1, 1), On(ConditionKind.Support, 0, 2, 1, 1) with { MoveY = -push } }
+                }, sixNodes);
+                var m = Pushed(0.01);
+                Assert.Null(m.Failure);
+                Assert.All(Enumerable.Range(0, m.ElementsNo), i => Assert.InRange(m.GetElementValue(ResultType.SigmaY, i) + 1000 * Math.Max(push - 0.01, 0) / 4, -1e-6, 0.01));
+                var over = Pushed(-0.01);
+                Assert.All(Enumerable.Range(0, m.ElementsNo), i => Assert.InRange(over.GetElementValue(ResultType.SigmaY, i) + 1000 * (push + 0.01) / 4, -1e-6, 0.02));
+            }
+        }
+
+        // Hertz: a pin that is smaller than its hole touches it over 2 a, a = sqrt(4 F R* / (pi E*)), with the largest pressure 2 F / (pi a).
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LoosePinFallsOnItsHole(bool sixNodes)
+        {
+            const double E = 1000, R = 1, gap = 0.02, force = 1;
+            var m = Solve(new Model
+            {
+                YoungModulus = E, PoissonRatio = 0, MeshSize = 0.6, Contours = new[] { Rect(-3, -3, 3, 3), Circle(R, 80) },
+                Regions = new[] { new Region(1, E, 0, 0.15) { Friction = 0.2, Gap = gap, Density = 1 } }, Gravity = force / (Math.PI * R * R),
+                Conditions = new[] { On(ConditionKind.Support, 0, 0, 1, 1) }
+            }, sixNodes);
+            Assert.Null(m.Failure);
+            double half = Math.Sqrt(4 * force * (R * (R + gap) / gap) / (Math.PI * E / 2));
+            Assert.InRange(m.CornerStresses.Where((_, i) => i % 4 == 1).Min() / (-2 * force / (Math.PI * half)), 0.95, 1.15); // 1.03 on a mesh three times finer
+        }
+
         [Fact]
         public void ContactWorksOnInfiniteGroundAndIsSaved()
         {
@@ -99,7 +176,7 @@ namespace FEMaster.Tests
             {
                 var m = new Model();
                 new Pavement(new[] { new PavementLayer(100, new Material(3000, 0.35) { Relaxation = new[] { new PronyTerm(0.5, 1) } }),
-                    new PavementLayer(0, new Material(50, 0.4) { Friction = 0.5 }) }, 0.7, 150).ApplyTo(m);
+                    new PavementLayer(0, new Material(50, 0.4) { Friction = 0.5, Gap = 0.01 }) }, 0.7, 150).ApplyTo(m);
                 (m.AnalysisTime, m.LoadDuration) = (1, 1);
                 Solve(m, sixNodes);
                 Assert.Null(m.Failure);
@@ -108,17 +185,18 @@ namespace FEMaster.Tests
                 m.Write(text);
                 var read = Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString())), e => throw e);
                 Assert.Equal(0.5, read.Layers.Single().Friction);
-                Assert.Contains("Friction at y = -100: ", m.Report());
+                Assert.Equal(0.01, read.Layers.Single().Gap);
+                Assert.Contains(", gap ", m.Report());
                 double contact = m.TimeSteps[0].LargestDisplacement;
 
                 // between full and no bond
                 double With(double? bond)
                 {
-                    m.Layers = m.Layers.Select(l => l with { Friction = null, Bond = bond }).ToArray();
+                    m.Layers = m.Layers.Select(l => l with { Friction = null, Gap = 0, Bond = bond }).ToArray();
                     m.Analyse();
                     return m.TimeSteps[0].LargestDisplacement;
                 }
-                Assert.InRange(contact, With(null), With(0) * 1.02);
+                Assert.InRange(contact, With(null), With(0) * 1.02 + 0.01);
             }
         }
 
@@ -134,6 +212,8 @@ namespace FEMaster.Tests
             Refused(m => m.Layers = new[] { m.Layers[0] with { Friction = -0.1 } });
             Refused(m => m.Layers = new[] { m.Layers[0] with { Friction = double.NaN } });
             Refused(m => m.Layers = new[] { m.Layers[0] with { Bond = 1 } });
+            Refused(m => m.Layers = new[] { m.Layers[0] with { Friction = null, Gap = 1 } });
+            Refused(m => m.Layers = new[] { m.Layers[0] with { Gap = double.NaN } });
             Refused(m => (m.ProblemType, m.WheelSpacing) = (ProblemTypes.Axisymmetric, 1));
         }
     }

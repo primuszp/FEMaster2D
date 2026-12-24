@@ -19,6 +19,7 @@ namespace FEMaster.Form
 
         private readonly DataGridView grid = Theme.Grid("Layers");
         private readonly TextBox pressure, radius, spacing, asphalt;
+        private readonly ComboBox type;
 
         /// <summary>What was entered; valid after OK.</summary>
         public Pavement Pavement { get; private set; }
@@ -45,10 +46,21 @@ namespace FEMaster.Form
 
             var fields = ValueDialog.NewTable();
             fields.Dock = DockStyle.Top;
-            pressure = ValueDialog.AddField(fields, "Pressure of the wheel", start.Pressure);
+            type = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Problem type" };
+            type.Items.AddRange(Enum.GetValues<ProblemTypes>().Select(t => (object)Names.Of(t)).ToArray());
+            fields.Controls.Add(new Label { Text = "Problem type", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) });
+            fields.Controls.Add(type);
+            pressure = ValueDialog.AddField(fields, "Pressure of the load", start.Pressure);
             radius = ValueDialog.AddField(fields, "Radius of the loaded circle", start.Radius);
+            var extent = fields.Controls[fields.Controls.Count - 2];
             spacing = ValueDialog.AddField(fields, "Distance of a second wheel (0 = none)", start.WheelSpacing);
             asphalt = ValueDialog.AddField(fields, "Asphalt layers, from the top", asphaltLayers);
+            type.SelectedIndexChanged += (s, e) =>
+            {
+                spacing.Enabled = Type == ProblemTypes.Axisymmetric;
+                extent.Text = radius.AccessibleName = spacing.Enabled ? "Radius of the loaded circle" : "Half width of the loaded strip";
+            };
+            type.SelectedIndex = (int)start.Type;
 
             var all = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
             all.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -76,6 +88,8 @@ namespace FEMaster.Form
 
             static string Text(double value) => value.ToString("R", CultureInfo.CurrentCulture);
         }
+
+        private ProblemTypes Type => (ProblemTypes)type.SelectedIndex;
 
         // The first layer has nothing above it, and the last one no bottom.
         private void Number()
@@ -136,18 +150,20 @@ namespace FEMaster.Form
                 double thickness = i == grid.Rows.Count - 1 ? 0 : Read(row.Cells[1]), modulus = Read(row.Cells[2]), poisson = Read(row.Cells[3]);
                 bool isFull = i == 0 || bond.Length == 0 || bond.Equals(Full, StringComparison.OrdinalIgnoreCase);
                 if (isFull && i > 0) row.Cells[4].Style.ForeColor = Theme.Text;
-                return new PavementLayer(thickness, (Material)row.Tag with { YoungModulus = modulus, PoissonRatio = poisson, Bond = isFull ? null : Read(row.Cells[4]), Friction = i == 0 || friction.Length == 0 ? null : Read(row.Cells[5]) });
+                var material = (Material)row.Tag;
+                bool opens = i > 0 && friction.Length > 0;
+                return new PavementLayer(thickness, material with { YoungModulus = modulus, PoissonRatio = poisson, Bond = isFull ? null : Read(row.Cells[4]), Friction = opens ? Read(row.Cells[5]) : null, Gap = opens ? material.Gap : 0 });
             }).ToArray();
             if (!isValid)
             {
                 System.Media.SystemSounds.Beep.Play();
                 return false;
             }
-            if (!new[] { pressure, radius, spacing, asphalt }.All(ValueDialog.Check)) return false;
+            if (!new[] { pressure, radius, spacing, asphalt }.Where(b => b.Enabled).All(ValueDialog.Check)) return false;
 
             try
             {
-                var entered = new Pavement(layers, ValueDialog.Parse(pressure.Text).Value, ValueDialog.Parse(radius.Text).Value, ValueDialog.Parse(spacing.Text).Value);
+                var entered = new Pavement(layers, ValueDialog.Parse(pressure.Text).Value, ValueDialog.Parse(radius.Text).Value, spacing.Enabled ? ValueDialog.Parse(spacing.Text).Value : 0, Type);
                 double count = ValueDialog.Parse(asphalt.Text).Value;
                 if (count != Math.Floor(count) || count < 1 || count > Math.Max(1, layers.Length - 1))
                     throw new InvalidOperationException("The number of asphalt layers must be at least 1 and leave the ground out.");

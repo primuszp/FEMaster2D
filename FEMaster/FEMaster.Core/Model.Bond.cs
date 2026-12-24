@@ -29,7 +29,7 @@ namespace FEMaster.Core
             return largest;
         }
 
-        private readonly record struct Sliding(int Element1, int Element2, int A, int B, double Bond, double? Friction);
+        private readonly record struct Sliding(int Element1, int Element2, int A, int B, double Bond, double? Friction, double Gap);
 
         // Sides between two materials that are not fully bonded.
         private List<Sliding> SlidingSides()
@@ -47,9 +47,13 @@ namespace FEMaster.Core
                 int m1 = MaterialOf(other), m2 = MaterialOf(i / 3);
                 if (m1 == m2) continue;
                 double? bond = Weaker(m1, m2, m => m.Bond), friction = Weaker(m1, m2, m => m.Friction);
-                if (bond != null || friction != null) found.Add(new Sliding(other, i / 3, key.Item1, key.Item2, bond ?? 0, friction));
+                if (bond != null || friction != null) found.Add(new Sliding(other, i / 3, key.Item1, key.Item2, bond ?? 0, friction, GapBetween(m1, m2)));
             }
             return found;
+
+            // Outlines that touch each other are both smaller or larger than drawn.
+            double GapBetween(int m1, int m2)
+                => Math.Max(m1, m2) <= Layers.Length ? materials[Math.Max(m1, m2)].Gap : new[] { m1, m2 }.Where(m => m > Layers.Length).Sum(m => materials[m].Gap);
 
             // The bond of a layer is that of its top; the bond of an outline goes all around it. The weaker one counts.
             double? Weaker(int m1, int m2, Func<Material, double?> value)
@@ -94,7 +98,7 @@ namespace FEMaster.Core
                         if (!contacts.TryGetValue(key, out var faces)) contacts[key] = faces = new List<ContactPart.Face>();
                         // stiff enough next to the softer side; more makes the balance harder to find, and rounding visible if the other side is very stiff
                         double softer = 0.1 * Math.Min(Young(s.Element1), Young(s.Element2)) / Math.Max(Young(s.Element1), Young(s.Element2));
-                        faces.Add(new ContactPart.Face(sign * nx, sign * ny, normal * softer, friction));
+                        faces.Add(new ContactPart.Face(sign * nx, sign * ny, normal * softer, friction, s.Gap));
                         continue;
                     }
                     if (!springs.TryGetValue((one[i], two[i]), out var k)) springs[(one[i], two[i])] = k = new double[3];

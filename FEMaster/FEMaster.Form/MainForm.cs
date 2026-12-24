@@ -82,7 +82,8 @@ namespace FEMaster.Form
                     message = m.Failure;
                     MessageBox.Show(message, "Analysis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                if (m == model) meshEntity.AutoScaleDeformationZoom(Math.Max(viewport.Width, viewport.Height) / viewport.Zoom);
+                if (m != model) message = "The model was changed during the analysis. Run it again to see results.";
+                else meshEntity.AutoScaleDeformationZoom(Math.Max(viewport.Width, viewport.Height) / viewport.Zoom);
             }
             catch (Exception ex)
             {
@@ -216,26 +217,8 @@ namespace FEMaster.Form
             if (w < double.Epsilon || h < double.Epsilon) return;
 
             const double margin = 0.1;
-            double vpW = viewport.Width;
-            double vpH = viewport.Height;
-
-            double scaleX = vpW * (1 - 2 * margin) / w;
-            double scaleY = vpH * (1 - 2 * margin) / h;
-            double scale = Math.Min(scaleX, scaleY);
-
-            // Center of model in world coords
-            double xMid = (xMin + xMax) / 2.0;
-            double yMid = (yMin + yMax) / 2.0;
-
-            // WorldToScreen: screen_x = x*zoom - tx,  screen_y = (vpH - y)*zoom - ty
-            // We want center of model to map to center of viewport:
-            //   xMid*zoom - tx = vpW/2  →  tx = xMid*zoom - vpW/2
-            //   (vpH - yMid)*zoom - ty = vpH/2  →  ty = (vpH - yMid)*zoom - vpH/2
-            viewport.Zoom = scale;
-            viewport.TranslateX = xMid * scale - vpW / 2.0;
-            viewport.TranslateY = (vpH - yMid) * scale - vpH / 2.0;
-
-            scene.Invalidate();
+            double scale = (1 - 2 * margin) * Math.Min(viewport.Width / w, viewport.Height / h);
+            if (scale > 0) viewport.Show((xMin + xMax) / 2, (yMin + yMax) / 2, scale); // a minimized window has no size
         }
 
         #endregion

@@ -240,6 +240,7 @@ namespace FEMaster.Core
             var system = new SparseSolver(mesh.Order().SelectMany(n => new[] { n * 2, n * 2 + 1 }).Where(i => free[i]).ToArray(),
                 parts.Select(p => p.Nodes.SelectMany(n => new[] { n * 2, n * 2 + 1 }).ToArray()).ToList());
             var yielding = parts.OfType<YieldingPart>().ToList();
+            var contacts = parts.OfType<ContactPart>().ToList();
             var solver = parts.Any(p => p is SteppedPart) ? new YieldSolver(parts, free, system) : null;
             foreach (var point in yielding.SelectMany(p => p.Points)) point.FreeBefore = 0;
             var before = new double[free.Length]; // loads at the end of the last step
@@ -305,13 +306,15 @@ namespace FEMaster.Core
                 else
                 {
                     double longest = steps[s].Step == 0 ? 0.1 : 1; // sudden changes are followed in ten steps or more
-                    if (s == 0 && actingOn.TryGetValue(Lasting, out var lasting) && acting.Count > 1 && lasting.Loads.Any(f => f != 0))
+                    bool isHeavy = actingOn.TryGetValue(Lasting, out var lasting) && acting.Count > 1 && lasting.Loads.Any(f => f != 0);
+                    if (s == 0 && (isHeavy || contacts.Any(c => c.HasOverlap)))
                     {
-                        // the weight is there before the loads
-                        if (solver.Advance(lasting.Loads, new double[free.Length], Scale(s), solvers[Key(s)], longest) < 1)
-                            throw new InvalidOperationException("The body cannot carry its own weight.");
-                        before = lasting.Loads;
+                        // overlaps and the weight are there before the loads
+                        if (isHeavy) before = lasting.Loads;
+                        if (solver.Advance(before, new double[free.Length], Scale(s), solvers[Key(s)], longest) < 1)
+                            throw new InvalidOperationException(contacts.Any(c => c.HasOverlap) ? "The body cannot carry the overlap of its parts" + (isHeavy ? " and its own weight." : ".") : "The body cannot carry its own weight.");
                     }
+                    foreach (var contact in contacts) contact.IsFitted = true;
                     foreach (var part in yielding)
                     {
                         double expansion = thermal[part.Material].Expansion;
@@ -325,7 +328,7 @@ namespace FEMaster.Core
                     u = solver.Displacements;
                     if (borne < 1)
                     {
-                        string what = parts.Any(p => p is ContactPart) ? "The body fails, or a part of it comes loose," : "The body fails";
+                        string what = contacts.Count > 0 ? "The body fails, or a part of it comes loose," : "The body fails";
                         Failure = steps.Count == 1 || steps[s].Time == 0 ? $"{what} at {borne:0.0%} of the load. The results are those at that load."
                             : $"{what} at time {steps[s].Time - (1 - borne) * steps[s].Step:G5}. The results end before that.";
                         if (s > 0) break; // the last moment it could bear is there already

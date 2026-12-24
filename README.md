@@ -24,7 +24,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Infinite edges for ground that goes on beyond the model
   - Generate the mesh from the outlines; it follows when an outline point is moved
   - Any outline can have its own material and element size: bushings, glued joints, reinforcement, bodies side by side
-  - Bond between layers and around shapes, from full to free sliding, or contact with friction that can open
+  - Bond between layers and around shapes, from full to free sliding, or contact with friction that can open, with play or overlap for loose pins and press fits
   - Pavements of any number of layers from a table of thickness, modulus and bond or friction, with a mesh that suits them
   - Elements that grow away from the loads
   - Horizontal layers with their own material and element size; the mesh follows their borders
@@ -172,11 +172,19 @@ for all of its border. It is the shear stress that makes the two sides slip by o
 empty = fully bonded. The two sides never open or overlap. At a selected node the status bar
 shows the slip; its displacement is that of the upper layer, or of the material around the shape. The bond itself does not creep or depend on temperature.
 
+**Every combination works:** elastic, viscoelastic and yielding materials, heat, both kinds of element, bonds, contact and infinite edges can be used in plane stress, plane strain and
+axisymmetric models, and a material can be given to the project, to a layer or to an outline with the same result. The exceptions: one material cannot both relax and yield, soil without cohesion
+has no strength in plane stress, and a second wheel needs an axisymmetric model of elastic, bonded layers.
+
 **Contact with friction:** enter a friction coefficient instead of a bond: *Friction at the edge* of a shape, or *Friction at the top* of a layer. The two sides can then open, and hold each other only
 while they are pressed together, up to friction x pressure; 0 = smooth. This suits footings, retaining walls, sleeves on shafts, pins in holes, or soil in a mould.
 Where a part slides or lifts off without end, the program tells at which share of the load. What is left after unloading depends on the way there, so use
-*Analysis time* with a time curve or *Load duration* to follow it. The sides start in touch, without a gap, and slips are taken as small. Contact works beside
+*Analysis time* with a time curve or *Load duration* to follow it. Slips are taken as small. Contact works beside
 everything else except a second wheel.
+
+**Play and press fits:** with friction, *Gap at the edge* of a shape (or *Gap at the top* of a layer) tells how much smaller the part is than drawn, measured on the radius, not on the diameter.
+The drawing itself stays without a gap. A negative value is an overlap: the part is pressed in before the loads come, which gives the pressure and the stresses of the fit.
+A loose part may hang on nothing until it touches, so give a round pin some friction or a support; without both it could turn freely, and the program tells so.
 
 ![Footing of a wall that lifts off on one side](assets/contact.png)
 
@@ -234,7 +242,9 @@ If the results of all moments take more than about 1 GB, only those at the corne
 **Pavements:** *File, Pavement...* opens a table of layers: thickness, Young's modulus, Poisson's ratio and the bond to the layer above, or a friction coefficient instead. One layer is a
 half-space, and there is no upper limit; 20 thin layers take about two seconds. The lowest layer always goes on to infinity. The size of the model, the infinite
 edges, the pressure and the mesh follow from the table, so only **Run** is left. If the model is a pavement already, the same command opens its
-layers to change them; curves, temperatures, relaxation and fatigue constants stay. For the life of the pavement give the number of asphalt layers:
+layers to change them; curves, temperatures, relaxation and fatigue constants stay. *Problem type* in the table chooses the load: a circle (axisymmetric), a strip without end such as a
+track, a wall or an embankment (plane strain), or a plate that is loaded on its edge (plane stress); for the last two the right half of the body is drawn. Under a strip the stresses and
+strains are those of theory, but the deflection has no fixed value: it grows with the depth of the model. For the life of the pavement give the number of asphalt layers:
 the largest strain at the bottom of any of them counts.
 
 ![Pavement of twelve layers](assets/pavement-layers.png)
@@ -261,7 +271,7 @@ Outlines with their supports and loads are kept in `%!contour`, `%!condition` an
 outlines with their own material in `%!region` (outline number from 0, E, nu, element size),
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
 thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` and densities in `%!density` (also),
-friction at borders in `%!friction` (also),
+friction at borders in `%!friction` and gaps in `%!gap` (also),
 strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle), gravity and rotation in `%!body`,
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.

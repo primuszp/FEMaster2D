@@ -68,16 +68,28 @@ namespace FEMaster.Core
         private sealed class ContactPart : SteppedPart
         {
             /// <param name="Nx">Across the border, from the first node to the second.</param>
-            public readonly record struct Face(double Nx, double Ny, double Stiffness, double Friction);
+            public readonly record struct Face(double Nx, double Ny, double Stiffness, double Friction, double Gap);
 
             private readonly Face[] faces;
             private readonly double[] slip, next; // where each face sticks: kept, and tried
+            private readonly double[] apart, nextApart; // how far each face is open
+            private readonly int[] sides; // the way each face slipped when last tried
             private double size, rounding;
+
+            public bool IsFitted; // overlaps grow during the first step, and then stay
+
+            public bool HasOpenGap { get; private set; }
+
+            public bool MayTurn, HasTurned; // from slipping one way to slipping the other way
+
+            public bool HasOverlap => faces.Any(f => f.Gap < 0);
 
             public ContactPart(int one, int two, int material, List<Face> found) : base(new[] { one, two }, material)
             {
-                faces = found.GroupBy(f => (Math.Round(f.Nx, 9), Math.Round(f.Ny, 9), f.Friction)).Select(g => g.First() with { Stiffness = g.Sum(f => f.Stiffness) }).ToArray();
-                (slip, next) = (new double[faces.Length], new double[faces.Length]);
+                faces = found.GroupBy(f => (Math.Round(f.Nx, 9), Math.Round(f.Ny, 9), f.Friction, f.Gap)).Select(g => g.First() with { Stiffness = g.Sum(f => f.Stiffness) }).ToArray();
+                (slip, next, apart, nextApart) = (new double[faces.Length], new double[faces.Length], new double[faces.Length], new double[faces.Length]);
+                sides = new int[faces.Length];
+                for (int i = 0; i < faces.Length; i++) apart[i] = Math.Max(faces[i].Gap, 0);
                 foreach (var f in faces)
                 {
                     Add(Stiffness, f.Nx, f.Ny, f.Nx, f.Ny, f.Stiffness);
@@ -98,40 +110,58 @@ namespace FEMaster.Core
                 double x = u[Nodes[1] * 2] - u[Nodes[0] * 2], y = u[Nodes[1] * 2 + 1] - u[Nodes[0] * 2 + 1];
                 double most = Nodes.Max(n => Math.Abs(u[n * 2]) + Math.Abs(u[n * 2 + 1]));
                 size = rounding = 0;
+                HasOpenGap = HasTurned = false;
                 for (int i = 0; i < faces.Length; i++)
                 {
                     var f = faces[i];
-                    double gap = x * f.Nx + y * f.Ny, along = y * f.Nx - x * f.Ny, elastic = f.Friction > 0 ? f.Stiffness : 0;
-                    double normal = f.Stiffness * gap, shear = elastic * (along - slip[i]);
-                    next[i] = slip[i];
+                    double opening = x * f.Nx + y * f.Ny, gap = opening + (IsFitted || f.Gap > 0 ? f.Gap : share * f.Gap), along = y * f.Nx - x * f.Ny, elastic = f.Friction > 0 ? f.Stiffness : 0;
+                    // a face that was open sticks from where it touches, on a straight way
+                    double way = apart[i] - gap, stuck = apart[i] > 0 && gap <= 0 ? -gap / way : 1;
+                    double normal = f.Stiffness * gap, shear = elastic * stuck * (along - slip[i]);
+                    next[i] = along - stuck * (along - slip[i]);
+                    nextApart[i] = Math.Max(gap, 0);
+                    int side = 0;
                     if (gap > 0)
                     {
                         (normal, shear, next[i]) = (0, 0, along);
                         Yields = true;
+                        HasOpenGap |= f.Gap > 0;
                     }
                     else
                     {
                         Add(Tangent, f.Nx, f.Ny, f.Nx, f.Ny, f.Stiffness);
                         Add(Symmetric, f.Nx, f.Ny, f.Nx, f.Ny, f.Stiffness);
                         double limit = -f.Friction * normal;
-                        if (Math.Abs(shear) > limit)
+                        side = Math.Abs(shear) > limit ? Math.Sign(shear) : 0;
+                        if (MayTurn && side * sides[i] < 0)
                         {
-                            int way = Math.Sign(shear);
-                            shear = way * limit;
+                            // it would slip to and fro for ever: the answer is between, so it is held for one try
+                            side = 0;
+                            HasTurned = Yields = true;
+                        }
+                        if (side != 0)
+                        {
+                            shear = side * limit;
                             next[i] = along - shear / elastic;
                             Yields = IsOnPath = true;
-                            Add(Tangent, -f.Ny, f.Nx, f.Nx, f.Ny, -way * f.Friction * f.Stiffness);
+                            Add(Tangent, -f.Ny, f.Nx, f.Nx, f.Ny, -side * f.Friction * f.Stiffness);
                         }
                         else if (elastic > 0)
                         {
-                            Add(Tangent, -f.Ny, f.Nx, -f.Ny, f.Nx, elastic);
-                            Add(Symmetric, -f.Ny, f.Nx, -f.Ny, f.Nx, elastic);
+                            Add(Tangent, -f.Ny, f.Nx, -f.Ny, f.Nx, elastic * stuck);
+                            Add(Symmetric, -f.Ny, f.Nx, -f.Ny, f.Nx, elastic * stuck);
+                            if (stuck < 1)
+                            {
+                                Add(Tangent, -f.Ny, f.Nx, f.Nx, f.Ny, -elastic * (along - slip[i]) * apart[i] / (way * way));
+                                Yields = true;
+                            }
                         }
                     }
+                    sides[i] = side;
                     size += 2 * (normal * normal + shear * shear);
                     if (gap <= 0) rounding += 2 * f.Stiffness * f.Stiffness * most * most;
                     // the elastic forces less the true ones
-                    double tooMuch = f.Stiffness * gap - normal, tooMuchAlong = elastic * along - shear;
+                    double tooMuch = f.Stiffness * opening - normal, tooMuchAlong = elastic * along - shear;
                     double fx = tooMuch * f.Nx - tooMuchAlong * f.Ny, fy = tooMuch * f.Ny + tooMuchAlong * f.Nx;
                     Forces[0] -= fx;
                     Forces[1] -= fy;
@@ -140,9 +170,13 @@ namespace FEMaster.Core
                 }
             }
 
-            public override void Keep() => next.CopyTo(slip, 0);
+            public override void Keep()
+            {
+                next.CopyTo(slip, 0);
+                nextApart.CopyTo(apart, 0);
+            }
 
-            public override double[][] State => new[] { slip };
+            public override double[][] State => new[] { slip, apart };
 
             public override double Size => size;
 
@@ -383,10 +417,11 @@ namespace FEMaster.Core
                         step = longest; // the path matters: go slower
                         continue;
                     }
-                    if (u == null && (target - done <= exactly || (jumped && target - done <= longest * (1 + 1e-9))))
+                    if (u == null && (target - done <= exactly || ((jumped || HasOpenGap) && target - done <= longest * (1 + 1e-9))))
                     {
                         u = Jump(now, at, scale, elastic, target);
                         jumped = u != null;
+                        if (jumped && HasOpenGap) tooMuch = double.PositiveInfinity; // it was only not in touch yet
                     }
                     if (u == null)
                     {
@@ -412,6 +447,11 @@ namespace FEMaster.Core
                 return done;
             }
 
+            // A part with play may hang on nothing until it has moved through its gap.
+            private bool HasOpenGap => hasContact && yielding.Any(p => p is ContactPart { HasOpenGap: true });
+
+            private bool HasTurned => hasContact && yielding.Any(p => p is ContactPart { HasTurned: true });
+
             // Soil that dilates less than its friction angle can slip into another state all at once. A drag lets it go there
             // in small moves, and is gone when it has come to rest. A body that cannot carry its load never does: null.
             private double[] Jump(double[] right, double[] moves, double[] scale, Func<double[], double[], double[]> elastic, double share)
@@ -419,7 +459,7 @@ namespace FEMaster.Core
                 var states = yielding.SelectMany(p => p.State).ToList();
                 var kept = states.Select(s => (double[])s.Clone()).ToList();
                 double[] from = Displacements, rest = null;
-                double drag = 0.1, tried = 1; // what was open when the drag was last left out
+                double drag = HasOpenGap ? 1e-5 : 0.1, tried = 1; // what was open when the drag was last left out
                 var open = new List<double>();
                 for (int i = 0; i < 40 && drag < 100 && rest == null; i++)
                 {
@@ -433,7 +473,7 @@ namespace FEMaster.Core
                     Run(p => p.Try(from, share));
                     var (left, size) = Unbalance(from, right, scale);
                     open.Add(Norm(left) / size);
-                    if (open.Count > 5 && open[^1] > open[^6] / 2) break;
+                    if (open.Count > 5 && open[^1] > open[^6] / 2 && !HasOpenGap) break;
                     if (open[^1] < Math.Min(1e-3, tried / 3))
                     {
                         tried = open[^1];
@@ -459,14 +499,16 @@ namespace FEMaster.Core
                 bool moved = false;
                 for (int i = 0; i < u.Length; i++)
                     if (!free[i]) moved |= (jump[i] = moves[i] - u[i]) != 0;
+                foreach (var c in yielding.OfType<ContactPart>()) c.MayTurn = false;
                 Run(p => p.Try(u, share));
+                foreach (var c in yielding.OfType<ContactPart>()) c.MayTurn = full;
                 var (rest, size) = Unbalance(u, right, scale);
                 double last = double.PositiveInfinity, least = last, earlier = last;
                 bool between = false;
                 double pushed = 0; // where a moved support takes everything apart, no force is left to compare with
                 for (int i = 0; i < 25; i++)
                 {
-                    if (!moved && last <= 1e-8 * Math.Max(size, pushed)) break;
+                    if (!moved && last <= 1e-8 * Math.Max(size, pushed) && !HasTurned) break;
                     if (moved)
                     {
                         var push = Multiply(jump, scale, true);
@@ -479,27 +521,27 @@ namespace FEMaster.Core
                         for (int k = 0; k < jump.Length; k++) change[k] += jump[k];
 
                     // a full step, or less if that leads away from the balance
-                    double[] best = null, bestRest = null;
+                    double[] best = null, bestRest = null, tried = null;
                     double bestNorm = double.PositiveInfinity, bestSize = 0, part = between ? 0.5 : 1;
                     for (int cut = 0; cut < (full || moved || i == 0 ? 1 : 4); cut++, part /= 2)
                     {
                         double p = part;
-                        var next = u.Zip(change, (a, b) => a + p * b).ToArray();
+                        var next = tried = u.Zip(change, (a, b) => a + p * b).ToArray();
                         Run(y => y.Try(next, share));
                         var (r, s) = Unbalance(next, right, scale);
                         double norm = Norm(r);
                         if (norm < bestNorm) (best, bestRest, bestNorm, bestSize) = (next, r, norm, s);
                         if (norm < last) break;
                     }
-                    if (best == null || bestNorm > (full ? 1e3 : 1.5) * least) return null;
+                    if (best == null || bestNorm > (!full ? 1.5 : HasOpenGap ? 1e9 : 1e3) * least) return null;
                     between = full && !between && Math.Abs(bestNorm - earlier) < 0.1 * bestNorm && bestNorm > 1e-6 * bestSize; // to and fro: meet halfway
                     earlier = last;
                     least = Math.Min(least, bestNorm);
                     moved = false;
                     (u, rest, size, last) = (best, bestRest, bestSize, bestNorm);
-                    if (part < 1) Run(p => p.Try(u, share)); // the parts hold what was tried last
+                    if (u != tried) Run(p => p.Try(u, share)); // the parts hold what was tried last
                 }
-                if (!(last <= 1e-8 * Math.Max(size, pushed))) return null;
+                if (!(last <= 1e-8 * Math.Max(size, pushed)) || HasTurned) return null;
                 largest = Math.Max(largest, Math.Sqrt(yielding.Sum(p => p.Size)));
                 return u;
             }
