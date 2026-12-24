@@ -31,6 +31,9 @@ namespace FEMaster.Core
         /// <summary>How the stiffness of the project material falls with time; empty = elastic.</summary>
         public PronyTerm[] Relaxation { get; set; } = Array.Empty<PronyTerm>();
 
+        /// <summary>When the project material yields.</summary>
+        public Plasticity Plasticity { get; set; }
+
         /// <summary>How long changes with time are followed; 0 = only the first instant.</summary>
         public double AnalysisTime { get; set; }
 
@@ -58,8 +61,8 @@ namespace FEMaster.Core
         /// <summary>The material above the layers. Setting it leaves the element size of the project as it is.</summary>
         public Material ProjectMaterial
         {
-            get => new Material(YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal, Density = Density };
-            set => (YoungModulus, PoissonRatio, Relaxation, Thermal, Density) = (value.YoungModulus, value.PoissonRatio, value.Relaxation, value.Thermal, value.Density);
+            get => new Material(YoungModulus, PoissonRatio, MeshSize) { Relaxation = Relaxation, Thermal = Thermal, Density = Density, Plasticity = Plasticity };
+            set => (YoungModulus, PoissonRatio, Relaxation, Thermal, Density, Plasticity) = (value.YoungModulus, value.PoissonRatio, value.Relaxation, value.Thermal, value.Density, value.Plasticity);
         }
 
         /// <summary>The material of the project, then those of the layers and of the regions.</summary>
@@ -110,6 +113,9 @@ namespace FEMaster.Core
         /// <summary>Sigma x, sigma y, tau xy, sigma z (hoop) at the three corners of every element.</summary>
         public double[] CornerStresses { get; private set; }
 
+        /// <summary>Accumulated plastic strain at the three corners of every element; null if nothing can yield.</summary>
+        public double[] CornerPlastic { get; private set; }
+
         public bool HasResults => Deformations != null;
 
         public double GetDeformationX(int nodeIndex) => HasResults ? Deformations[nodeIndex * 2] : 0;
@@ -118,6 +124,7 @@ namespace FEMaster.Core
         /// <summary>A stress or strain in the middle of an element.</summary>
         public double GetElementValue(ResultType type, int element)
         {
+            if (type == ResultType.PlasticStrain) return CornerPlastic == null ? 0 : (CornerPlastic[element * 3] + CornerPlastic[element * 3 + 1] + CornerPlastic[element * 3 + 2]) / 3;
             Span<double> stress = stackalloc double[4], strain = stackalloc double[4];
             for (int i = 0; i < 4; i++)
             {
@@ -129,7 +136,7 @@ namespace FEMaster.Core
         }
 
         private double CornerValue(ResultType type, int corner)
-            => Pick(type, CornerStresses.AsSpan(corner * 4, 4), CornerStrains.AsSpan(corner * 4, 4));
+            => type == ResultType.PlasticStrain ? CornerPlastic?[corner] ?? 0 : Pick(type, CornerStresses.AsSpan(corner * 4, 4), CornerStrains.AsSpan(corner * 4, 4));
 
         private static double Pick(ResultType type, ReadOnlySpan<double> stress, ReadOnlySpan<double> strain)
         {
@@ -331,6 +338,7 @@ namespace FEMaster.Core
                 throw new InvalidOperationException("The density cannot be negative.");
             if (l.Bond is { } bond && !(bond >= 0 && double.IsFinite(bond)))
                 throw new InvalidOperationException("A bond cannot be negative; leave it empty for a full bond.");
+            l.Plasticity.Validate(l, ProblemType);
             var t = l.Thermal;
             if (!(t.Conductivity >= 0 && t.Capacity >= 0 && t.C1 >= 0 && t.C2 >= 0) || !double.IsFinite(t.Conductivity + t.Capacity + t.Expansion + t.C1 + t.C2 + t.Reference))
                 throw new InvalidOperationException("Heat conductivity, heat capacity and the WLF constants cannot be negative.");

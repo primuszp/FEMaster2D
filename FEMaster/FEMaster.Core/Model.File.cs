@@ -169,6 +169,11 @@ namespace FEMaster.Core
                     double value = Number(parts[2]);
                     details.Add((Count(parts[1]), m => parts[0] == "bond" ? m with { Bond = value } : m with { Density = value }));
                 }
+                else if (parts.Length == 7 && parts[0] == "yield")
+                {
+                    var values = new Plasticity(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]));
+                    details.Add((Count(parts[1]), m => m with { Plasticity = values }));
+                }
                 else if (parts.Length == 3 && parts[0] == "body") (model.Gravity, model.Rotation) = (Number(parts[1]), Number(parts[2]));
                 else if (parts.Length == 5 && parts[0] == "region")
                     regions.Add(new Region(Count(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
@@ -234,6 +239,7 @@ namespace FEMaster.Core
             {
                 if (m.Bond != null) Line($"{Directive}bond {material} {m.Bond:R}");
                 if (m.Density != 0) Line($"{Directive}density {material} {m.Density:R}");
+                if (m.Plasticity is var p && p != default) Line($"{Directive}yield {material} {p.YieldStress:R} {p.Hardening:R} {p.Cohesion:R} {p.Friction:R} {p.Dilation:R}");
                 material++;
             }
             material = 0;

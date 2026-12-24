@@ -31,6 +31,27 @@ namespace FEMaster.Form
             set => Material = Material with { Relaxation = RelaxationRow.ToTerms(value) };
         }
 
+        internal const string YieldHelp = "Metals: stress at which a tension test starts to yield (von Mises). 0 = stays elastic. Leave cohesion and friction angle 0 then.";
+        internal const string HardeningHelp = "Metals: how much the yield stress grows for each unit of plastic strain; 0 = stays the same.";
+        internal const string CohesionHelp = "Soils and concrete: shear strength without pressure (Mohr-Coulomb). Leave the yield stress 0 then.";
+        internal const string FrictionHelp = "Soils and concrete: friction angle in degrees; the strength grows with the pressure.";
+        internal const string DilationHelp = "Soils and concrete: how much the material swells while it is sheared, in degrees, from 0 to the friction angle.";
+
+        [Category("Yielding"), DisplayName("Yield stress"), Description(YieldHelp)]
+        public double YieldStress { get => Material.Plasticity.YieldStress; set => Material = Material with { Plasticity = Material.Plasticity with { YieldStress = value } }; }
+
+        [Category("Yielding"), DisplayName("Hardening"), Description(HardeningHelp)]
+        public double Hardening { get => Material.Plasticity.Hardening; set => Material = Material with { Plasticity = Material.Plasticity with { Hardening = value } }; }
+
+        [Category("Yielding"), DisplayName("Cohesion"), Description(CohesionHelp)]
+        public double Cohesion { get => Material.Plasticity.Cohesion; set => Material = Material with { Plasticity = Material.Plasticity with { Cohesion = value } }; }
+
+        [Category("Yielding"), DisplayName("Friction angle"), Description(FrictionHelp)]
+        public double Friction { get => Material.Plasticity.Friction; set => Material = Material with { Plasticity = Material.Plasticity with { Friction = value } }; }
+
+        [Category("Yielding"), DisplayName("Dilation angle"), Description(DilationHelp)]
+        public double Dilation { get => Material.Plasticity.Dilation; set => Material = Material with { Plasticity = Material.Plasticity with { Dilation = value } }; }
+
         [Category("Temperature"), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
         public double Conductivity { get => Material.Thermal.Conductivity; set => Material = Material with { Thermal = Material.Thermal with { Conductivity = value } }; }
 
@@ -130,13 +151,15 @@ namespace FEMaster.Form
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]
         public LayerRow[] Layers
         {
-            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, Density = l.Density, Relaxation = RelaxationRow.From(l.Relaxation),
+            get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, Density = l.Density,
+                YieldStress = l.Plasticity.YieldStress, Hardening = l.Plasticity.Hardening, Cohesion = l.Plasticity.Cohesion, Friction = l.Plasticity.Friction, Dilation = l.Plasticity.Dilation, Relaxation = RelaxationRow.From(l.Relaxation),
                 Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
                 C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
             set => EditMesh(m => m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize)
             {
                 Bond = r.Bond,
                 Density = r.Density,
+                Plasticity = new Plasticity(r.YieldStress, r.Hardening, r.Cohesion, r.Friction, r.Dilation),
                 Relaxation = RelaxationRow.ToTerms(r.Relaxation),
                 Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
             }).ToArray());
@@ -229,6 +252,21 @@ namespace FEMaster.Form
 
         [Description("Viscoelastic material: shares of Young's modulus that fade away with time. Empty = elastic.")]
         public RelaxationRow[] Relaxation { get; set; } = Array.Empty<RelaxationRow>();
+
+        [Category("Yielding"), DisplayName("Yield stress"), Description(MaterialProperties.YieldHelp)]
+        public double YieldStress { get; set; }
+
+        [Category("Yielding"), DisplayName("Hardening"), Description(MaterialProperties.HardeningHelp)]
+        public double Hardening { get; set; }
+
+        [Category("Yielding"), DisplayName("Cohesion"), Description(MaterialProperties.CohesionHelp)]
+        public double Cohesion { get; set; }
+
+        [Category("Yielding"), DisplayName("Friction angle"), Description(MaterialProperties.FrictionHelp)]
+        public double Friction { get; set; }
+
+        [Category("Yielding"), DisplayName("Dilation angle"), Description(MaterialProperties.DilationHelp)]
+        public double Dilation { get; set; }
 
         [Category("Temperature"), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
         public double Conductivity { get; set; }

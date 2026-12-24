@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" width="860" height="470" font-family="Segoe UI,Arial,sans-serif" font-size="14" fill="#333"><rect width="860" height="470" fill="#fff"/><text x="70" y="24" font-size="17" font-weight="600">CBR test on five layers of soil</text>
+<path d="M70 400H670" stroke="#e3e3e3"/><text x="60" y="405" text-anchor="end">0</text>
+<path d="M70 358H670" stroke="#e3e3e3"/><text x="60" y="363" text-anchor="end">1</text>
+<path d="M70 316H670" stroke="#e3e3e3"/><text x="60" y="321" text-anchor="end">2</text>
+<path d="M70 274H670" stroke="#e3e3e3"/><text x="60" y="279" text-anchor="end">3</text>
+<path d="M70 232H670" stroke="#e3e3e3"/><text x="60" y="237" text-anchor="end">4</text>
+<path d="M70 190H670" stroke="#e3e3e3"/><text x="60" y="195" text-anchor="end">5</text>
+<path d="M70 148H670" stroke="#e3e3e3"/><text x="60" y="153" text-anchor="end">6</text>
+<path d="M70 106H670" stroke="#e3e3e3"/><text x="60" y="111" text-anchor="end">7</text>
+<path d="M70 64H670" stroke="#e3e3e3"/><text x="60" y="69" text-anchor="end">8</text>
+<text x="70" y="420" text-anchor="middle">0</text>
+<text x="150" y="420" text-anchor="middle">1</text>
+<text x="230" y="420" text-anchor="middle">2</text>
+<text x="310" y="420" text-anchor="middle">3</text>
+<text x="390" y="420" text-anchor="middle">4</text>
+<text x="470" y="420" text-anchor="middle">5</text>
+<text x="550" y="420" text-anchor="middle">6</text>
+<text x="630" y="420" text-anchor="middle">7</text>
+<text x="370" y="448" text-anchor="middle">Penetration (mm)</text><text transform="translate(26 232) rotate(-90)" text-anchor="middle">Force on the piston (kN)</text>
+<polyline fill="none" stroke="#c2570c" stroke-width="2" points="70.0,401.2 79.6,387.6 90.0,375.3 100.4,365.9 110.0,357.6 119.6,350.1 138.8,337.5 157.2,325.4 176.4,313.7 194.8,302.4 214.0,291.4 232.4,280.7 251.6,270.4 270.0,260.6 279.6,255.7 290.0,250.9 300.4,246.2 310.0,241.8 319.6,237.7 338.8,230.9 357.2,225.1 376.4,220.4 394.8,217.1 414.0,214.8 432.4,213.6 451.6,213.3 470.0,213.5 479.6,213.9 490.0,214.1 500.4,214.4 510.0,214.6 519.6,214.8 538.8,215.2 557.2,215.5 576.4,215.7 594.8,215.8 614.0,215.9 632.4,215.8 651.6,215.7 670.0,215.3 670.0,215.3"/>
+<text x="680" y="211" fill="#c2570c">strongest layer on top,</text>
+<text x="680" y="229" fill="#c2570c">smooth mould</text>
+<polyline fill="none" stroke="#4d7c0f" stroke-width="2" points="70.0,400.6 79.6,391.1 90.0,383.7 100.4,378.7 110.0,374.6 119.6,370.8 138.8,364.7 157.2,359.3 176.4,354.3 194.8,349.7 214.0,345.5 232.4,341.7 251.6,338.3 270.0,335.3 279.6,333.9 290.0,332.5 300.4,331.3 310.0,330.1 319.6,329.1 338.8,327.3 357.2,325.7 376.4,324.4 394.8,323.1 414.0,322.0 432.4,321.1 451.6,320.2 470.0,319.4 479.6,319.1 490.0,318.7 500.4,318.4 510.0,318.0 519.6,317.7 538.8,317.1 557.2,316.6 576.4,316.2 594.8,315.8 614.0,315.4 632.4,315.0 651.6,314.7 670.0,314.4 670.0,314.4"/>
+<text x="680" y="310" fill="#4d7c0f">weakest layer on top,</text>
+<text x="680" y="328" fill="#4d7c0f">rough mould</text>
+<polyline fill="none" stroke="#2563a8" stroke-width="3" points="70.0,400.8 80.0,385.5 90.0,373.1 100.0,364.0 110.0,356.4 120.0,349.2 138.7,336.7 157.5,325.2 176.2,314.7 195.0,304.2 213.7,293.8 232.5,283.5 251.2,273.4 270.0,263.4 280.0,258.2 290.0,253.0 300.0,247.8 310.0,242.7 320.0,237.6 338.8,228.0 357.5,218.5 376.3,209.0 395.0,199.6 413.8,190.2 432.5,180.8 451.3,171.6 470.0,162.3 480.0,157.4 490.0,152.6 500.0,147.7 510.0,142.9 520.0,138.1 538.8,129.0 557.5,120.0 576.2,110.9 595.0,102.0 613.8,93.0 632.5,84.1 651.2,75.3 670.0,66.5"/>
+<text x="680" y="63" fill="#2563a8">strongest layer on top,</text>
+<text x="680" y="81" fill="#2563a8">rough mould (sample)</text>
+<circle cx="269.9998" cy="263.4" r="5" fill="#2563a8"/><text x="257.9998" y="233" text-anchor="end">2.5 mm: 3.25 kN</text><text x="257.9998" y="251" text-anchor="end" font-weight="600">CBR 25 %</text>
+<circle cx="470.0002" cy="162.3" r="5" fill="#2563a8"/><text x="458.0002" y="132" text-anchor="end">5 mm: 5.66 kN</text><text x="458.0002" y="150" text-anchor="end" font-weight="600">CBR 28 %</text></svg>

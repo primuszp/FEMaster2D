@@ -10,6 +10,8 @@ namespace FEMaster.Core
 
         public Thermal Thermal { get; init; }
 
+        public Plasticity Plasticity { get; init; }
+
         /// <summary>Mass per volume, for weight and rotation.</summary>
         public double Density { get; init; }
 

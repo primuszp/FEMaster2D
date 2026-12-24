@@ -12,6 +12,7 @@ namespace FEMaster.Core
         EpsilonY,
         GammaXY,
         EpsilonZ,
+        PlasticStrain,
         Ux,
         Uy,
         Displacement,

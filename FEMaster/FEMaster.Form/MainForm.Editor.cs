@@ -559,8 +559,9 @@ namespace FEMaster.Form
             string info = $"Element {el.ElementNo}   Nodes: {el.Node1}, {el.Node2}, {el.Node3}";
             if (!model.HasResults) return info;
 
-            foreach (var type in new[] { ResultType.SigmaX, ResultType.SigmaY, ResultType.TauXY, ResultType.SigmaZ, ResultType.VonMises })
-                info += $"   {Names.Of(type, model)} = {model.GetElementValue(type, index):G4}";
+            foreach (var type in new[] { ResultType.SigmaX, ResultType.SigmaY, ResultType.TauXY, ResultType.SigmaZ, ResultType.VonMises, ResultType.PlasticStrain })
+                if (type != ResultType.PlasticStrain || model.CornerPlastic != null)
+                    info += $"   {Names.Of(type, model)} = {model.GetElementValue(type, index):G4}";
             return info;
         }
 

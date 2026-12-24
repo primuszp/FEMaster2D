@@ -18,7 +18,7 @@ namespace FEMaster.Core
         public int CurrentStep { get; private set; }
 
         // An element, or the ground beyond one side, with what it remembers of its past.
-        private sealed class Part
+        private class Part
         {
             public readonly int[] Nodes;
             public readonly int Material;
@@ -28,6 +28,7 @@ namespace FEMaster.Core
             // Displacements of the nodes, then the free strains at the corners. The stress is the elastic one for Effective.
             public double[] Present, Effective;
             public bool IsSide; // of infinite ground
+            public int Element = -1; // its index, if it is an elastic one
             public double[][] Memory; // one for each relaxation term
 
             public Part(int[] nodes, int material, double[] stiffness, double[] expansion)
@@ -41,8 +42,8 @@ namespace FEMaster.Core
         private static Acting ActingOn(SortedDictionary<int, Acting> acting, int curve, int nDof)
             => acting.TryGetValue(curve, out var known) ? known : acting[curve] = new Acting(new double[nDof], new double[nDof]);
 
-        /// <summary>True if there is a time to follow and something that changes in it: loads, relaxation or heat.</summary>
-        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Materials.Any(m => m.Relaxation.Length > 0));
+        /// <summary>True if there is a time to follow and something that changes in it: loads, relaxation, heat, or a body that yields.</summary>
+        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Materials.Any(m => m.Relaxation.Length > 0 || m.Plasticity.IsSet));
 
         /// <summary>Takes the results of another time step as those of the model.</summary>
         public void ShowTimeStep(int index)
@@ -51,6 +52,7 @@ namespace FEMaster.Core
             CurrentStep = index;
             CornerStrains = step.CornerStrains;
             CornerStresses = step.CornerStresses;
+            CornerPlastic = step.CornerPlastic;
             Reactions = step.Reactions;
             Temperatures = step.Temperatures;
             Split = step.Split;
@@ -61,6 +63,7 @@ namespace FEMaster.Core
         {
             if (ElementsNo == 0) throw new InvalidOperationException("The model has no elements.");
             ValidateMaterial();
+            Failure = null;
             if (AnalysisTime == 0 && Conditions.Any(c => c.Curve > 0))
                 throw new InvalidOperationException("A load or temperature follows a time curve, so the analysis needs an analysis time.");
 
@@ -119,6 +122,10 @@ namespace FEMaster.Core
             if (HasTwoWheels && (hasBodyForces || acting.Values.Any(a => a.Moves.Any(m => m != 0))))
                 throw new InvalidOperationException("Weight, rotation and moved supports would count twice with a second wheel: take them out, or use one wheel.");
 
+            var yields = Materials.Select(m => m.Plasticity.IsSet).ToArray();
+            if (HasTwoWheels && Enumerable.Range(0, ElementsNo).Any(i => yields[MaterialOf(i)]))
+                throw new InvalidOperationException("The second wheel is added to the first one, which is only right for elastic materials: take out the yielding, or use one wheel.");
+
             var expansion = Materials.Select(m => m.Thermal.Expansion).ToArray();
             if (HasTwoWheels && Regions.Length > 0)
                 throw new InvalidOperationException("A second wheel needs level layers; outlines with their own material are rings around the first wheel only.");
@@ -137,8 +144,9 @@ namespace FEMaster.Core
             var parts = new List<Part>(ElementsNo);
             for (int i = 0; i < ElementsNo; i++)
             {
-                int[] nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement).ToArray();
                 int material = MaterialOf(i);
+                if (yields[material]) continue;
+                int[] nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement).ToArray();
                 var ke = new double[nodes.Length * nodes.Length * 4];
                 var forces = expansion[material] != 0 ? new double[nodes.Length * 6] : null;
                 Node a = mesh.Nodes[nodes[0]], b = mesh.Nodes[nodes[1]], c = mesh.Nodes[nodes[2]];
@@ -154,8 +162,9 @@ namespace FEMaster.Core
                     triangle.Stiffness(materials[material], ke);
                     if (forces != null) triangle.Expansion(materials[material], forces);
                 }
-                parts.Add(new Part(nodes, material, ke, forces));
+                parts.Add(new Part(nodes, material, ke, forces) { Element = i });
             }
+            parts.AddRange(YieldingParts(mesh, yields));
             parts.AddRange(Bonds(mesh, sliding));
             parts.AddRange(InfiniteElements(mesh, materials, acting));
 
@@ -220,6 +229,17 @@ namespace FEMaster.Core
             (float, int) Key(int s) => ((float)steps[s].Step, changing ? s : 0);
             const int most = 64; // systems kept in memory
 
+            double[] Scale(int step)
+            {
+                double[] own = OwnSteps(step);
+                return parts.Select((p, i) => held[p.Material] + relaxation[p.Material].Sum(t => t.Share * Felt(t, own[i]))).ToArray();
+            }
+
+            var yielding = parts.OfType<YieldingPart>().ToList();
+            var solver = yielding.Count > 0 ? new YieldSolver(parts, free, (p, scale) => Factor(order, p, scale, free)) : null;
+            foreach (var point in yielding.SelectMany(p => p.Points)) point.FreeBefore = 0;
+            var before = new double[free.Length]; // loads at the end of the last step
+
             var results = new List<TimeStep>();
             for (int s = 0; s < steps.Count; s++)
             {
@@ -229,11 +249,7 @@ namespace FEMaster.Core
                     if (changing || solvers.Count >= most) solvers.Clear();
                     var ahead = Enumerable.Range(s, steps.Count - s).Where(k => !solvers.ContainsKey(Key(k))).DistinctBy(Key)
                         .Take(changing ? Environment.ProcessorCount : most - solvers.Count).ToList();
-                    foreach (var (key, ready) in InParallel(ahead, k =>
-                    {
-                        double[] own = OwnSteps(k);
-                        return (Key(k), Factor(order, parts, parts.Select((p, i) => held[p.Material] + relaxation[p.Material].Sum(t => t.Share * Felt(t, own[i]))).ToArray(), free));
-                    })) solvers[key] = ready;
+                    foreach (var (key, ready) in InParallel(ahead, k => (Key(k), Factor(order, parts, Scale(k), free)))) solvers[key] = ready;
                 }
 
                 double[] loads = new double[free.Length], moves = new double[free.Length];
@@ -279,7 +295,39 @@ namespace FEMaster.Core
                     }
                 }
                 double[] past = Forces(parts, free.Length);
-                double[] u = solvers[Key(s)](past.Select((f, i) => loads[i] - f).ToArray(), moves);
+                double[] right = past.Select((f, i) => loads[i] - f).ToArray(), u;
+                double borne = 1;
+                if (solver == null) u = solvers[Key(s)](right, moves);
+                else
+                {
+                    double longest = steps[s].Step == 0 ? 0.1 : 1; // sudden changes are followed in ten steps or more
+                    if (s == 0 && actingOn.TryGetValue(Lasting, out var lasting) && acting.Count > 1 && lasting.Loads.Any(f => f != 0))
+                    {
+                        // the weight is there before the loads
+                        if (solver.Advance(lasting.Loads, new double[free.Length], Scale(s), solvers[Key(s)], longest) < 1)
+                            throw new InvalidOperationException("The body cannot carry its own weight.");
+                        before = lasting.Loads;
+                    }
+                    foreach (var part in yielding)
+                    {
+                        double expansion = thermal[part.Material].Expansion;
+                        foreach (var point in part.Points)
+                        {
+                            double At(int corner) => temperatures[s][CornerNode(point.Element * 3 + corner)];
+                            point.Free = expansion * (point.At.P * At(0) + point.At.Q * At(1) + point.At.R * At(2) - InitialTemperature);
+                        }
+                    }
+                    borne = solver.Advance(right, moves, Scale(s), solvers[Key(s)], longest);
+                    u = solver.Displacements;
+                    if (borne < 1)
+                    {
+                        Failure = steps.Count == 1 || steps[s].Time == 0 ? $"The body fails at {borne:0.0%} of the load. The results are those at that load."
+                            : $"The body fails at time {steps[s].Time - (1 - borne) * steps[s].Step:G5}. The results end before that.";
+                        if (s > 0) break; // the last moment it could bear is there already
+                        loads = before.Zip(loads, (a, b) => a + borne * (b - a)).ToArray();
+                    }
+                    before = loads;
+                }
 
                 for (int p = 0; p < parts.Count; p++)
                 {
@@ -298,6 +346,7 @@ namespace FEMaster.Core
                     }
                 }
                 if (kept(steps[s])) results.Add(Collect(mesh, materials, parts, isFixed, loads, steps[s].Time, isLoaded, u, temperatures[s]));
+                if (borne < 1) break;
             }
             return results;
         }
@@ -381,7 +430,8 @@ namespace FEMaster.Core
             {
                 // what the moved supports push on the free nodes around them
                 loads = (double[])loads.Clone();
-                for (int p = 0; p < parts.Count; p++)
+                bool anyMoves = moves.Any(m => m != 0);
+                for (int p = 0; anyMoves && p < parts.Count; p++)
                 {
                     int[] nodes = parts[p].Nodes;
                     int n = nodes.Length * 2;
@@ -410,21 +460,53 @@ namespace FEMaster.Core
             var strains = new double[ElementsNo * 12];
             var stresses = new double[ElementsNo * 12];
             Span<double> part = stackalloc double[12], unused = stackalloc double[4];
-            for (int i = 0; i < ElementsNo; i++)
+            foreach (var p in parts.Where(p => p.Element >= 0))
             {
-                var material = materials[parts[i].Material];
-                Strain(parts[i], parts[i].Effective, part);
-                AddFree(parts[i], parts[i].Effective, part, -1);
-                for (int k = 0; k < 12; k += 4) material.Stress(part.Slice(k, 4), stresses.AsSpan(i * 12 + k, 4));
+                var material = materials[p.Material];
+                Strain(p.Nodes, p.Effective, part);
+                AddFree(p, p.Effective, part, -1);
+                for (int k = 0; k < 12; k += 4) material.Stress(part.Slice(k, 4), stresses.AsSpan(p.Element * 12 + k, 4));
 
-                var strain = strains.AsSpan(i * 12, 12);
-                Strain(parts[i], parts[i].Present, strain);
-                AddFree(parts[i], parts[i].Present, strain, -1);
+                var strain = strains.AsSpan(p.Element * 12, 12);
+                Strain(p.Nodes, p.Present, strain);
+                AddFree(p, p.Present, strain, -1);
                 for (int k = 0; k < 12; k += 4) material.Stress(strain.Slice(k, 4), unused); // for the strain out of the plane
-                AddFree(parts[i], parts[i].Present, strain, 1);
+                AddFree(p, p.Present, strain, 1);
             }
 
-            double[] forces = Forces(parts, u.Length);
+            double[] forces = Forces(parts, u.Length), plastic = null;
+            var ue = new double[mesh.PerElement * 2];
+            foreach (var p in parts.OfType<YieldingPart>())
+            {
+                plastic ??= new double[ElementsNo * 3];
+                for (int c = 0; c < p.Forces.Length; c++) forces[p.Nodes[c / 2] * 2 + c % 2] -= p.Forces[c];
+                foreach (var points in p.Points.GroupBy(point => point.Element))
+                {
+                    int i = points.Key;
+                    var at = points.ToArray();
+                    int[] nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement).ToArray();
+                    for (int c = 0; c < ue.Length; c++) ue[c] = u[nodes[c / 2] * 2 + c % 2];
+                    var strain = strains.AsSpan(i * 12, 12);
+                    Strain(nodes, ue, strain);
+                    // extended to the corners as in elastic elements, unless the stress there would pass the limit
+                    bool extend = at.Length == 3 && at.All(point => point.Plastic[4] == 0);
+                    for (int corner = 0; corner < 3 && extend; corner++)
+                    {
+                        for (int j = 0; j < 4; j++) unused[j] = 2 * at[corner].Stress[j] - (at[0].Stress[j] + at[1].Stress[j] + at[2].Stress[j]) / 3;
+                        extend = !p.Law.IsBeyond(unused, 0);
+                    }
+                    for (int corner = 0; corner < 3; corner++)
+                    {
+                        plastic[i * 3 + corner] = at[corner % at.Length].Plastic[4];
+                        for (int j = 0; j < 4; j++)
+                        {
+                            double Extended(Func<YieldPoint, double> value) => extend ? 2 * value(at[corner]) - (value(at[0]) + value(at[1]) + value(at[2])) / 3 : value(at[corner % at.Length]);
+                            stresses[i * 12 + corner * 4 + j] = Extended(point => point.Stress[j]);
+                            if (j == 3 && ProblemType == ProblemTypes.PlaneStress) strain[corner * 4 + 3] = Extended(point => point.Strain[3]);
+                        }
+                    }
+                }
+            }
             var reactions = new double[u.Length];
             for (int i = 0; i < u.Length; i++) reactions[i] = isFixed[i] ? forces[i] - loads[i] : 0;
             // The middle of a side is not a node of the model, so its share goes to the ends.
@@ -438,7 +520,7 @@ namespace FEMaster.Core
             }
             int entries = NodesNo + (mesh.Split?.Origins.Length ?? 0);
             for (int i = NodesNo * 2; i < entries * 2; i++) reactions[mesh.OriginOf(i / 2) * 2 + i % 2] += reactions[i];
-            return new TimeStep(time, isLoaded, u.AsSpan(0, entries * 2).ToArray(), reactions.AsSpan(0, NodesNo * 2).ToArray(), strains, stresses, temperatures) { Split = mesh.Split };
+            return new TimeStep(time, isLoaded, u.AsSpan(0, entries * 2).ToArray(), reactions.AsSpan(0, NodesNo * 2).ToArray(), strains, stresses, temperatures) { Split = mesh.Split, CornerPlastic = plastic };
 
             // The free strain at the corners; a constant strain gets the mean of them.
             void AddFree(Part p, double[] values, Span<double> strain, int sign)
@@ -454,9 +536,8 @@ namespace FEMaster.Core
                 }
             }
 
-            void Strain(Part p, double[] ue, Span<double> strain)
+            void Strain(int[] nodes, double[] ue, Span<double> strain)
             {
-                int[] nodes = p.Nodes;
                 Node a = mesh.Nodes[nodes[0]], b = mesh.Nodes[nodes[1]], c = mesh.Nodes[nodes[2]];
                 bool axisymmetric = ProblemType == ProblemTypes.Axisymmetric;
                 if (QuadraticElements)

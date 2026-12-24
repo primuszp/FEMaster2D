@@ -12,8 +12,9 @@ namespace FEMaster.Core
 
         public void ClearResults()
         {
-            Deformations = Reactions = CornerStrains = CornerStresses = Temperatures = null;
+            Deformations = Reactions = CornerStrains = CornerStresses = CornerPlastic = Temperatures = null;
             Split = null;
+            Failure = null;
             TimeSteps = Array.Empty<TimeStep>();
         }
 

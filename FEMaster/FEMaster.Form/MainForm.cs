@@ -77,6 +77,11 @@ namespace FEMaster.Form
             {
                 await Task.Run(() => m.Analyse());
                 message = $"Analysis complete - {m.ElementsNo} elements, {m.NodesNo} nodes";
+                if (m.Failure != null)
+                {
+                    message = m.Failure;
+                    MessageBox.Show(message, "Analysis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
                 if (m == model) meshEntity.AutoScaleDeformationZoom(Math.Max(viewport.Width, viewport.Height) / viewport.Zoom);
             }
             catch (Exception ex)

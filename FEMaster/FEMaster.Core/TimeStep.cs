@@ -8,6 +8,9 @@ namespace FEMaster.Core
         /// <summary>How to read the displacements where materials slide on each other; null if nothing slides.</summary>
         public Split Split { get; init; }
 
+        /// <summary>Accumulated plastic strain at the element corners; null if nothing can yield.</summary>
+        public double[] CornerPlastic { get; init; }
+
         public double LargestDisplacement
         {
             get
