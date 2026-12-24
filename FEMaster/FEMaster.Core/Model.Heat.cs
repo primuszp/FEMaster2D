@@ -49,23 +49,16 @@ namespace FEMaster.Core
                     capacity[n] += data.Capacity * triangle.Volume * (axisymmetric ? (1 + Nodes[n].X / (a.X + b.X + c.X)) / 4 : 1 / 3.0);
             }
 
-            var map = new int[NodesNo];
-            Array.Fill(map, -1);
-            int free = 0;
-            var order = NestedDissection.Order(Nodes, connectivity, 3);
-            foreach (int n in connectivity) map[n] = 0;
             var boundary = BoundaryEdges();
             var given = new Dictionary<int, Condition>();
             foreach (var c in Conditions.Where(c => c.Kind == ConditionKind.Temperature))
             {
-                foreach (int n in NodesOn(Contours[c.Contour], c.First, c.Count, boundary))
-                {
-                    map[n] = -1;
-                    given[n] = c;
-                }
+                foreach (int n in NodesOn(Contours[c.Contour], c.First, c.Count, boundary)) given[n] = c;
             }
-            foreach (int n in order)
-                if (map[n] == 0) map[n] = free++;
+            var free = connectivity.Distinct().Where(n => !given.ContainsKey(n)).ToHashSet();
+            var parts = connectivity.Chunk(3).Concat(Enumerable.Range(0, NodesNo).Select(n => new[] { n })).ToList();
+            var matrices = conductivity.Chunk(9).Concat(capacity.Select(c => new[] { c })).ToList();
+            var system = new SparseSolver(NestedDissection.Order(Nodes, connectivity, 3).Where(free.Contains).ToArray(), parts);
 
             if (!(IsHeatingUp && AnalysisTime > 0))
             {
@@ -83,7 +76,7 @@ namespace FEMaster.Core
 
             // Two stages with one matrix (SDIRK2): second order, and stable for steps of any length.
             double gamma = 1 - Math.Sqrt(0.5);
-            var solvers = new Dictionary<float, SparseCholesky>(); // equal steps differ by rounding
+            var solvers = new Dictionary<float, Func<double[], double[]>>(); // equal steps differ by rounding
             var cold = new double[NodesNo];
             Array.Fill(cold, InitialTemperature);
             for (int s = 0; s < steps.Count; s++)
@@ -113,33 +106,23 @@ namespace FEMaster.Core
                 return all;
             }
 
-            SparseCholesky Factor(double ofCapacity, double ofConductivity)
+            Func<double[], double[]> Factor(double ofCapacity, double ofConductivity)
             {
-                int[] rows = new int[ElementsNo * 6 + free], cols = new int[rows.Length];
-                var values = new double[rows.Length];
-                int count = 0;
-                for (int i = 0; i < conductivity.Length; i++)
-                {
-                    int at = i / 9 * 3, row = map[connectivity[at + i % 9 / 3]], col = map[connectivity[at + i % 3]];
-                    if (row >= 0 && col >= row) (rows[count], cols[count], values[count++]) = (row, col, ofConductivity * conductivity[i]);
-                }
-                for (int n = 0; n < map.Length; n++)
-                    if (map[n] >= 0) (rows[count], cols[count], values[count++]) = (map[n], map[n], ofCapacity * capacity[n]);
-                return SparseCholesky.Factor(free, rows, cols, values, count)
+                var scale = parts.Select((_, i) => i < ElementsNo ? ofConductivity : ofCapacity).ToArray();
+                return system.Factor(matrices, scale, true)
                     ?? throw new InvalidOperationException("Every separate part of the mesh needs an edge with a given temperature.");
             }
 
             // Solves for the change of the free nodes under the heat that flows in at this temperature.
-            double[] Rate(double[] at, SparseCholesky solver)
+            double[] Rate(double[] at, Func<double[], double[]> solve)
             {
-                var heat = new double[free];
+                var heat = new double[NodesNo];
                 for (int i = 0; i < conductivity.Length; i++)
                 {
-                    int element = i / 9 * 3, row = map[connectivity[element + i % 9 / 3]];
-                    if (row >= 0) heat[row] -= conductivity[i] * at[connectivity[element + i % 3]];
+                    int element = i / 9 * 3;
+                    heat[connectivity[element + i % 9 / 3]] -= conductivity[i] * at[connectivity[element + i % 3]];
                 }
-                double[] solution = solver.Solve(heat);
-                return map.Select(m => m >= 0 ? solution[m] : 0).ToArray();
+                return solve(heat);
             }
         }
     }
