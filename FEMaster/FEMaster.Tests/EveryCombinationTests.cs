@@ -25,6 +25,7 @@ namespace FEMaster.Tests
             ("creeping", new Material(1000, 0.3) { Relaxation = new[] { new PronyTerm(0.4, 0.5), new PronyTerm(0.3, 3) }, Thermal = Warm }),
             ("metal", new Material(1000, 0.3) { Plasticity = new Plasticity(4, 50), Thermal = Warm }),
             ("soil", new Material(1000, 0.3) { Plasticity = new Plasticity(0, 0, 3.6, 20, 5), Thermal = Warm }),
+            ("asphalt", new Material(1000, 0.3) { Relaxation = new[] { new PronyTerm(0.4, 0.5), new PronyTerm(0.3, 3) }, Plasticity = new Plasticity(0, 0, 3.6, 20, 5), Thermal = Warm }),
         };
 
         private static (double, double)[] Rect(double x0, double y0, double x1, double y1) => new[] { (x0, y0), (x1, y0), (x1, y1), (x0, y1) };

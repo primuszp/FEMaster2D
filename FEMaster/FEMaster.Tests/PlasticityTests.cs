@@ -58,6 +58,79 @@ namespace FEMaster.Tests
             Assert.Equal(0, m.GetElementValue(ResultType.VonMises, 0), 6);
         }
 
+        // The part that creeps comes back after unloading, the plastic one stays.
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStress, true)]
+        [InlineData(ProblemTypes.Axisymmetric, false)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void ABarThatCreepsAndYieldsKeepsOnlyThePlasticPart(ProblemTypes type, bool sixNodes)
+        {
+            const double share = 0.6, time = 0.5, plastic = (12 - 10) / 100.0;
+            var m = Bar(type, new Plasticity(10, 100), 12);
+            (m.Relaxation, m.AnalysisTime, m.LoadDuration) = (new[] { new PronyTerm(share, time) }, 12, 1);
+            Solve(m, sixNodes);
+            Assert.Null(m.Failure);
+            static double Creep(double t) => t < 0 ? 0 : (1 - share * Math.Exp(-(1 - share) * t / time)) / (1 - share) / 1000;
+            foreach (var s in m.TimeSteps)
+            {
+                double viscous = 12 * (Creep(s.Time) - (s.IsLoaded ? 0 : Creep(s.Time - 1)));
+                for (int i = 0; i < m.ElementsNo * 3; i++)
+                {
+                    Assert.Equal(s.IsLoaded ? 12 : 0, s.CornerStresses[i * 4 + 1], 5);
+                    Assert.Equal(plastic, s.CornerPlastic[i], 7);
+                    Assert.InRange(s.CornerStrains[i * 4 + 1] - viscous - plastic, -2e-5, 2e-5);
+                    Assert.InRange(s.CornerStrains[i * 4 + 3] + 0.3 * viscous + plastic / 2, -2e-5, 2e-5);
+                }
+            }
+            Assert.InRange(m.TimeSteps[^1].CornerStrains[1], plastic, plastic + 1e-5);
+        }
+
+        // Pulled, held and pushed back by a support: compared with one material point followed in very small steps.
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStress, true)]
+        [InlineData(ProblemTypes.Axisymmetric, false)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void AMovedBarRelaxesAndYieldsAsAMaterialPoint(ProblemTypes type, bool sixNodes)
+        {
+            var terms = new[] { new PronyTerm(0.4, 0.3), new PronyTerm(0.3, 3) };
+            var way = new TimeCurve("way", 0, new[] { (0.0, 0.0), (1, 1), (2, 1), (4, -1), (6, -1) });
+            var m = Bar(type, new Plasticity(10, 100), 0);
+            m.Conditions = new[] { Fix(0, 0, 1), Fix(3, 1, 0), Fix(2, 0, 1) with { MoveY = 0.16, Curve = 1 } };
+            (m.Relaxation, m.Curves, m.AnalysisTime) = (terms, new[] { way }, 6);
+            Solve(m, sixNodes);
+            Assert.Null(m.Failure);
+
+            const int small = 20000;
+            double plastic = 0, length = 0, before = 0, h = 6.0 / small;
+            var memory = new double[2];
+            var stress = new double[small + 1];
+            var kept = new double[small + 1];
+            for (int i = 1; i <= small; i++)
+            {
+                double left = 0.3, past = 0, strain = 0.04 * way.At(i * h, true);
+                for (int k = 0; k < 2; k++) past += memory[k] *= Math.Exp(-h / terms[k].Time);
+                left += terms.Sum(t => t.Share);
+                double tried = 1000 * (left * (strain - plastic) + past - terms.Sum(t => t.Share) * before), over = Math.Abs(tried) - 10 - 100 * length;
+                if (over > 0)
+                {
+                    plastic += Math.Sign(tried) * over / 1100;
+                    length += over / 1100;
+                    tried -= Math.Sign(tried) * over * 1000 / 1100;
+                }
+                for (int k = 0; k < 2; k++) memory[k] += terms[k].Share * (strain - plastic - before);
+                (before, stress[i], kept[i]) = (strain - plastic, tried, length);
+            }
+            foreach (var s in m.TimeSteps)
+            {
+                int i = (int)Math.Round(s.Time / h);
+                Assert.InRange(s.CornerStresses[1] - stress[i], -0.15, 0.15);
+                Assert.InRange(s.CornerPlastic[0] - kept[i], -2e-4, 2e-4);
+            }
+            Assert.True(kept[^1] > 0.05);
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -162,15 +235,17 @@ namespace FEMaster.Tests
         [InlineData(true)]
         public void StrongMaterialsStayElasticBesideAllOtherFeatures(bool sixNodes)
         {
+            var warm = new Thermal(1, 0.1, 1e-4, 5, 100, 0);
             foreach (var type in Enum.GetValues<ProblemTypes>())
             {
                 Model Make(Plasticity law) => Solve(new Model
                 {
                     ProblemType = type, YoungModulus = 5000, PoissonRatio = 0.3, MeshSize = 1, Contours = new[] { Rect(0, 0, 20, 12), Rect(4, 8, 7, 11), new[] { (0.0, 12.0), (3, 12), (3, 13), (0, 13) } },
                     Relaxation = new[] { new PronyTerm(0.5, 1) }, AnalysisTime = 4, LoadDuration = 2, Gravity = 10, Density = 0.01,
-                    Layers = new[] { new Layer(6, 500, 0.35) { Plasticity = law, Bond = 50 } },
-                    Regions = new[] { new Region(1, 9000, 0.2) { Plasticity = law, Density = 0.02 }, new Region(2, 9000, 0.2) { Plasticity = law } },
-                    Conditions = new[] { new Condition(ConditionKind.Infinite, 0, 0, 1, 0, 0), Fix(1, 1, 0), Fix(3, 1, 0), new Condition(ConditionKind.Pressure, 2, 2, 1, 3, 0) }
+                    Layers = new[] { new Layer(6, 500, 0.35) { Plasticity = law, Bond = 50, Relaxation = new[] { new PronyTerm(0.4, 0.3), new PronyTerm(0.3, 5) }, Thermal = warm } },
+                    Regions = new[] { new Region(1, 9000, 0.2) { Plasticity = law, Density = 0.02, Relaxation = new[] { new PronyTerm(0.7, 2) }, Thermal = warm }, new Region(2, 9000, 0.2) { Plasticity = law, Thermal = warm } },
+                    Conditions = new[] { new Condition(ConditionKind.Infinite, 0, 0, 1, 0, 0), Fix(1, 1, 0), Fix(3, 1, 0), new Condition(ConditionKind.Pressure, 2, 2, 1, 3, 0), new Condition(ConditionKind.Temperature, 0, 1, 1, 20, 1) },
+                    Thermal = warm
                 }, sixNodes);
                 Model elastic = Make(default), strong = Make(new Plasticity(1e6));
                 Assert.Equal(elastic.TimeSteps.Length, strong.TimeSteps.Length);
@@ -204,6 +279,33 @@ namespace FEMaster.Tests
                 Assert.InRange(m.GetDeformationY(middle) / loaded, 0.02, 0.9);
                 Assert.True(m.CornerPlastic.Max() > 1e-4);
             }
+        }
+
+        // A rut that grows with every wheel needs both: what only creeps comes back, what only yields stops after the first wheel.
+        [Fact]
+        public void ARutGrowsWithEveryWheelIfAsphaltCreepsAndYields()
+        {
+            double[] Left(bool creeps, bool yields)
+            {
+                var m = new Model();
+                var asphalt = new Material(3000, 0.35)
+                {
+                    Relaxation = creeps ? new[] { new PronyTerm(0.4, 0.02), new PronyTerm(0.3, 0.3), new PronyTerm(0.2, 3) } : Array.Empty<PronyTerm>(),
+                    Plasticity = yields ? new Plasticity(0, 0, 0.25, 30) : default
+                };
+                new Pavement(new[] { new PavementLayer(120, asphalt), new PavementLayer(300, new Material(300, 0.35)), new PavementLayer(0, new Material(60, 0.4)) }, 0.7, 150).ApplyTo(m);
+                m.Curves = new[] { new TimeCurve("wheel", 1, new[] { (0.0, 0.0), (0.05, 1), (0.1, 0), (1, 0) }) };
+                m.Conditions = m.Conditions.Select(c => c.Kind == ConditionKind.Pressure ? c with { Curve = 1 } : c).ToArray();
+                m.AnalysisTime = 5;
+                Solve(m, false);
+                Assert.Null(m.Failure);
+                int middle = Enumerable.Range(0, m.NodesNo).Where(i => m.Nodes[i].X < 1e-6).MaxBy(i => m.Nodes[i].Y);
+                return Enumerable.Range(1, 5).Select(t => -m.TimeSteps.MinBy(s => Math.Abs(s.Time - t)).Deformations[middle * 2 + 1]).ToArray();
+            }
+            double[] creeping = Left(true, false), yielding = Left(false, true), both = Left(true, true);
+            Assert.InRange(yielding[4] / yielding[0], 1, 1.05);
+            Assert.True(both[4] > 2 * both[0] && both[4] > 4 * creeping[4]);
+            for (int i = 1; i < 5; i++) Assert.True(both[i] - both[i - 1] > 2 * (creeping[i] - creeping[i - 1]));
         }
 
         // A piston pushed into five layers of soil in a steel mould. The soil has no dilation, so it slips from one state into another on the way.
@@ -277,7 +379,6 @@ namespace FEMaster.Tests
             Refused(m => m.Plasticity = new Plasticity(0, 5));
             Refused(m => m.Plasticity = new Plasticity(0, 0, 5, 20, 30));
             Refused(m => m.Plasticity = new Plasticity(0, 0, 5, 90));
-            Refused(m => m.Relaxation = new[] { new PronyTerm(0.5, 1) });
             Refused(m => m.WheelSpacing = 1);
             Refused(m => (m.ProblemType, m.Plasticity) = (ProblemTypes.PlaneStress, new Plasticity(0, 0, 0, 30)));
         }

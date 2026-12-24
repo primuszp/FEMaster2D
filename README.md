@@ -173,7 +173,7 @@ empty = fully bonded. The two sides never open or overlap. At a selected node th
 shows the slip; its displacement is that of the upper layer, or of the material around the shape. The bond itself does not creep or depend on temperature.
 
 **Every combination works:** elastic, viscoelastic and yielding materials, heat, both kinds of element, bonds, contact and infinite edges can be used in plane stress, plane strain and
-axisymmetric models, and a material can be given to the project, to a layer or to an outline with the same result. The exceptions: one material cannot both relax and yield, soil without cohesion
+axisymmetric models, and a material can be given to the project, to a layer or to an outline with the same result. The exceptions: soil without cohesion
 has no strength in plane stress, and a second wheel needs an axisymmetric model of elastic, bonded layers.
 
 **Contact with friction:** enter a friction coefficient instead of a bond: *Friction at the edge* of a shape, or *Friction at the top* of a layer. The two sides can then open, and hold each other only
@@ -204,7 +204,11 @@ This works with both kinds of element in every problem type, also beside layers,
 ground itself and the bonds stay elastic. The weight is put on first, then the loads in steps. If the body cannot carry them all, the program tells at which share of the load
 it fails and shows the results at that load. To see what is left after unloading, set *Analysis time* and *Load duration*, or use a time curve.
 Three-node elements that yield share their change of volume with a neighbour, so that they are not too stiff; for soils with dilation use six-node elements or a fine mesh.
-A material cannot both relax and yield, a second wheel needs elastic materials, and displacements are taken as small.
+A second wheel needs elastic materials, and displacements are taken as small.
+
+**Creep and yielding together:** give one material both *Relaxation* terms and a strength, for example asphalt, polymers or hot metal. The part that creeps comes back after unloading, the
+plastic part stays. With a time curve for the wheel (a short pulse that repeats) this gives a rut that grows with every wheel, while asphalt that only yields
+stops after the first one. The strength itself does not depend on time or temperature.
 
 **Example, CBR test:** `Samples/cbr.fem` pushes a steel piston (diameter 50 mm) at 1.27 mm/min into five layers of soil with different friction angles, in a steel
 mould (inside 150 x 120 mm), under a surcharge of 4.5 kg; the friction between mould and soil is 0.35. The movement is a moved support that follows a time curve; *Results > Show Report* lists its force over time.
