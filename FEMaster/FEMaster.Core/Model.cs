@@ -68,6 +68,16 @@ namespace FEMaster.Core
         /// <summary>The material of the project, then those of the layers and of the regions.</summary>
         public Material[] Materials => Layers.Concat<Material>(Regions).Prepend(ProjectMaterial).ToArray();
 
+        /// <summary>Changes stiffness, relaxation, heat values and strength of one of the <see cref="Materials"/>; its place, border and mesh stay.</summary>
+        public void SetMaterial(int index, Material material)
+        {
+            T With<T>(T old) where T : Material
+                => old with { YoungModulus = material.YoungModulus, PoissonRatio = material.PoissonRatio, Relaxation = material.Relaxation, Thermal = material.Thermal, Plasticity = material.Plasticity, Density = material.Density };
+            if (index == 0) ProjectMaterial = material;
+            else if (index <= layers.Length) layers = layers.Select((l, i) => i == index - 1 ? With(l) : l).ToArray(); // the undo steps share the old array
+            else regions = regions.Select((r, i) => i == index - layers.Length - 1 ? With(r) : r).ToArray();
+        }
+
         /// <summary>
         /// Solves with six-node triangles, whose stress varies linearly, instead of three-node ones with constant stress.
         /// The extra nodes in the middle of the sides exist in the solver only.

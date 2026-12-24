@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="FEMaster.Tests" />
-    <None Update="Samples\*.fem" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Samples\*.*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

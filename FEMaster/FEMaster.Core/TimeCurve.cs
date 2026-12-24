@@ -24,7 +24,7 @@ namespace FEMaster.Core
     {
         /// <summary>A sine wave between -1 and 1, drawn with 24 straight lines.</summary>
         public static TimeCurve Sine(string name, double period)
-            => new TimeCurve(name, period, Enumerable.Range(0, 25).Select(i => (period * i / 24, Math.Round(Math.Sin(Math.PI * i / 12), 9))).ToArray());
+            => new TimeCurve(name, period, Enumerable.Range(0, 25).Select(i => (i / 24.0 * period, Math.Round(Math.Sin(Math.PI * i / 12), 9))).ToArray());
 
         /// <summary>Pulses of one shape that start at the given times, each with its own size. Where they overlap they add up.</summary>
         public static TimeCurve Pulses(string name, PulseShape shape, double duration, double[] starts, double[] sizes, double period)

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using FEMaster.Core;
@@ -120,6 +121,30 @@ namespace FEMaster.Form
         // Both decimal separators are accepted.
         internal static double? Parse(string text)
             => double.TryParse(text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : (double?)null;
+
+        /// <summary>The rows of a pasted table or a file that begin with this many numbers; headings are left out.</summary>
+        internal static string[][] ReadTable(string text, int columns)
+            => text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Split(l.IndexOfAny(new[] { '\t', ';' }) < 0 ? new[] { ',' } : new[] { '\t', ';' }).Select(v => v.Trim()).ToArray())
+                .Where(r => r.Length >= columns && r.Take(columns).All(v => Parse(v) != null)).ToArray();
+
+        /// <summary>Lets the user pick a file with a table; null if there is none to read.</summary>
+        internal static string AskTableFile(System.Windows.Forms.Form owner)
+        {
+            using (var dialog = new OpenFileDialog { Filter = "Tables (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*" })
+            {
+                if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+                try
+                {
+                    return File.ReadAllText(dialog.FileName);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MessageBox.Show(owner, ex.Message, owner.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return null;
+                }
+            }
+        }
 
         internal static bool Check(TextBox box)
         {
