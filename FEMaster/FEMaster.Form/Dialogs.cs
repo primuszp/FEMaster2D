@@ -66,16 +66,13 @@ namespace FEMaster.Form
         private ValueDialog(string title, (string Label, double Value)[] fields, bool optional = false)
         {
             this.optional = optional;
+            Theme.Dialog(this);
             Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Theme.Panel;
-            ForeColor = Theme.Text;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Padding = new Padding(12);
-            Theme.DarkTitleBar(this);
 
             var table = NewTable();
             boxes = fields.Select(f => AddField(table, f.Label, f.Value)).ToArray();
@@ -153,17 +150,12 @@ namespace FEMaster.Form
 
         public NewProjectDialog()
         {
+            Theme.Dialog(this);
             Text = "New project";
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            MinimizeBox = MaximizeBox = ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Panel;
-            ForeColor = Theme.Text;
-            Font = new Font("Segoe UI", 9);
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Padding = new Padding(16);
-            Theme.DarkTitleBar(this);
 
             float scale = DeviceDpi / 96f;
             var cards = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };

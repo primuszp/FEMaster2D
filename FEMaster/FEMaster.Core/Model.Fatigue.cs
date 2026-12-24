@@ -23,12 +23,12 @@ namespace FEMaster.Core
         public int AsphaltLayers { get; set; } = 1;
 
         /// <summary>Largest horizontal tension at the bottom of the asphalt layers; null without results or layers.</summary>
-        public (double Strain, double X)? AsphaltStrain => !HasResults || Layers.Length == 0 ? null
-            : Enumerable.Range(0, Math.Min(AsphaltLayers, Layers.Length)).Select(i => LargestAt(Layers[i].Top, i, (ResultType.EpsilonX, 1), (ResultType.EpsilonZ, 1))).MaxBy(s => s?.Strain);
+        public (double Strain, double X)? AsphaltStrain
+            => LargestAt(Layers.Take(AsphaltLayers).Select(l => (double?)l.Top).ToArray(), (ResultType.EpsilonX, 1), (ResultType.EpsilonZ, 1));
 
         /// <summary>Largest vertical compression, as a positive number, at the top of the lowest layer; null without results or layers.</summary>
-        public (double Strain, double X)? SubgradeStrain => Layers.Length == 0 ? null
-            : LargestAt(Layers[Layers.Length - 1].Top, Layers.Length, (ResultType.EpsilonY, -1));
+        public (double Strain, double X)? SubgradeStrain
+            => LargestAt(Layers.Select((l, i) => i == Layers.Length - 1 ? l.Top : (double?)null).Prepend(null).ToArray(), (ResultType.EpsilonY, -1));
 
         /// <summary>Load repetitions that both the asphalt and the subgrade can take; null if neither can be computed.</summary>
         public double? AllowedRepetitions
@@ -41,18 +41,20 @@ namespace FEMaster.Core
             }
         }
 
-        // Largest of the given strains along a layer border, taken from the elements of one layer only.
-        private (double Strain, double X)? LargestAt(double y, int layer, params (ResultType Type, int Sign)[] strains)
+        // Largest of the given strains, from the elements that touch the border of their own material; null = its border does not count.
+        private (double Strain, double X)? LargestAt(double?[] borders, params (ResultType Type, int Sign)[] strains)
         {
-            if (!HasResults) return null;
+            if (!HasResults || Layers.Length == 0) return null;
             (double Strain, double X)? largest = null;
             foreach (var (type, sign) in strains)
             {
                 var values = GetCornerValues(type, out _, out _);
                 for (int i = 0; i < values.Length; i++)
                 {
+                    int material = MaterialOf(i / 3);
+                    if (material >= borders.Length || borders[material] is not { } y) continue;
                     var n = Nodes[CornerNode(i)];
-                    if (Math.Abs(n.Y - y) > 1e-9 * (1 + Math.Abs(y)) || MaterialOf(i / 3) != layer) continue;
+                    if (Math.Abs(n.Y - y) > 1e-9 * (1 + Math.Abs(y))) continue;
                     if (largest == null || sign * values[i] > largest.Value.Strain) largest = (sign * values[i], n.X);
                 }
             }

@@ -5,7 +5,6 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 using FEMaster.Core;
-using FEMaster.Form.Contracts;
 using FEMaster.Form.Controls;
 
 namespace FEMaster.Form.Drawing
@@ -31,7 +30,7 @@ namespace FEMaster.Form.Drawing
     /// <summary>
     /// Mouse editing: draws outlines, selects and drags nodes and outline points. Also draws the grid and outlines.
     /// </summary>
-    public sealed partial class EditTool : Drawable, IMouseListener
+    public sealed partial class EditTool : Drawable
     {
         private float UiScale => viewport.DeviceDpi / 96f;
         private float HitRadius => 7 * UiScale;
@@ -184,7 +183,7 @@ namespace FEMaster.Form.Drawing
                     if (Near(p, location)) return p;
 
             var w = viewport.ScreenToWorld(location);
-            return SnapToGrid ? (SnapValue(w.X), SnapValue(w.Y)) : (w.X, w.Y);
+            return SnapToGrid ? (SnapValue(w.X), SnapValue(w.Y)) : w;
         }
 
         private double SnapValue(double value)
@@ -195,7 +194,7 @@ namespace FEMaster.Form.Drawing
             return step < 1 ? count / Math.Round(1 / step) : count * step;
         }
 
-        private PointF ToScreen((double X, double Y) p) => viewport.WorldToScreen(new Point2D(p.X, p.Y));
+        private PointF ToScreen((double X, double Y) p) => viewport.WorldToScreen(p);
 
         // Position for symbols, lines and text, which are drawn enlarged by the display scaling.
         private PointF ToSymbols((double X, double Y) p) => Unscaled(ToScreen(p));
@@ -220,7 +219,7 @@ namespace FEMaster.Form.Drawing
 
         #region Mouse
 
-        public void OnMouseButtonDown(MouseEventArgs args)
+        public override void OnMouseButtonDown(MouseEventArgs args)
         {
             viewport.Focus();
             if (args.Button != MouseButtons.Left) return;
@@ -299,7 +298,7 @@ namespace FEMaster.Form.Drawing
                 .Select(t => (a.X + r * Math.Cos(t), a.Y + r * Math.Sin(t))).ToArray();
         }
 
-        public void OnMouseMove(MouseEventArgs args)
+        public override void OnMouseMove(MouseEventArgs args)
         {
             cursor = args.Location;
             if (isPressed && !isDragging)
@@ -318,7 +317,7 @@ namespace FEMaster.Form.Drawing
             }
         }
 
-        public void OnMouseButtonUp(MouseEventArgs args)
+        public override void OnMouseButtonUp(MouseEventArgs args)
         {
             if (args.Button != MouseButtons.Left || !isPressed) return;
             cursor = args.Location;
@@ -336,8 +335,6 @@ namespace FEMaster.Form.Drawing
                 Select(add ? Selection.Concat(inside) : inside);
             }
         }
-
-        public void OnMouseWheel(MouseEventArgs args) { }
 
         private void Click(Point location, bool add)
         {
@@ -425,16 +422,16 @@ namespace FEMaster.Form.Drawing
 
         public override void Draw(Canvas canvas)
         {
-            if (ShowGrid) canvas.GraphicsPipeline(TargetSpace.WorldSpace, -2, DrawGrid);
-            if (editor.Model.ProblemType == ProblemTypes.Axisymmetric) canvas.GraphicsPipeline(TargetSpace.WorldSpace, -1, Enlarged(DrawAxis));
-            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 1, Enlarged(DrawOutlines));
-            canvas.GraphicsPipeline(TargetSpace.WorldSpace, 2, Enlarged(DrawConditions));
+            if (ShowGrid) canvas.Add(-2, DrawGrid);
+            if (editor.Model.ProblemType == ProblemTypes.Axisymmetric) canvas.Add(-1, Enlarged(DrawAxis));
+            canvas.Add(1, Enlarged(DrawOutlines));
+            canvas.Add(2, Enlarged(DrawConditions));
         }
 
         private void DrawGrid(Graphics g)
         {
             double step = GridStep;
-            var from = viewport.ScreenToWorld(0, viewport.Height);
+            var from = viewport.ScreenToWorld(new PointF(0, viewport.Height));
             using (var minor = new Pen(Color.FromArgb(36, 40, 46)))
             using (var major = new Pen(Color.FromArgb(52, 57, 66)))
             {
@@ -456,14 +453,14 @@ namespace FEMaster.Form.Drawing
         // Axis of revolution; nothing may be drawn on its left.
         private void DrawAxis(Graphics g)
         {
-            float x = Math.Clamp(ToSymbols((0, 0)).X, -10, (viewport.Width / UiScale) + 10);
+            float x = Math.Clamp(ToSymbols((0, 0)).X, -10, viewport.Width / UiScale + 10);
             using (var shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0)))
             using (var pen = new Pen(Theme.Highlight, 2) { DashStyle = DashStyle.DashDot })
             {
-                if (x > 0) g.FillRectangle(shade, 0, 0, x, (viewport.Height / UiScale));
-                g.DrawLine(pen, x, 0, x, (viewport.Height / UiScale));
+                if (x > 0) g.FillRectangle(shade, 0, 0, x, viewport.Height / UiScale);
+                g.DrawLine(pen, x, 0, x, viewport.Height / UiScale);
             }
-            Glyphs.Label(g, "axis of revolution", new PointF(x + 62, (viewport.Height / UiScale) - 16), Theme.Highlight);
+            Glyphs.Label(g, "axis of revolution", new PointF(x + 62, viewport.Height / UiScale - 16), Theme.Highlight);
         }
 
         private void DrawOutlines(Graphics g)
@@ -532,8 +529,8 @@ namespace FEMaster.Form.Drawing
             {
                 PointF a = line[i - 1], b = line[i];
                 double dx = (double)b.X - a.X, dy = (double)b.Y - a.Y, from = 0, to = 1;
-                Limit(a.X, dx, (viewport.Width / UiScale));
-                Limit(a.Y, dy, (viewport.Height / UiScale));
+                Limit(a.X, dx, viewport.Width / UiScale);
+                Limit(a.Y, dy, viewport.Height / UiScale);
                 if (from < to) g.DrawLine(pen, (float)(a.X + from * dx), (float)(a.Y + from * dy), (float)(a.X + to * dx), (float)(a.Y + to * dy));
 
                 void Limit(double start, double delta, double size)

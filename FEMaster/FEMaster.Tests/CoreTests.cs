@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using FEMaster.Core;
@@ -110,6 +111,13 @@ namespace FEMaster.Tests
             Assert.Equal(-force, m.Reactions.Where((_, i) => i % 2 == 1).Sum(), 6);
         }
 
+        private static Model Refined(Model m)
+        {
+            var refined = m.Snapshot();
+            MeshRefiner.Refine(refined);
+            return refined;
+        }
+
         [Fact]
         public void ExternalPressureOnASolidCylinderIsExact()
         {
@@ -164,7 +172,7 @@ namespace FEMaster.Tests
                 Assert.All(NodesWhere(model, n => n.X == 0), i => Assert.Equal(0, model.GetDeformationX(i)));
             }
             Check(m);
-            Check(MeshRefiner.Refine(m));
+            Check(Refined(m));
 
             var text = new StringWriter();
             m.Write(text);
@@ -215,7 +223,7 @@ namespace FEMaster.Tests
                 Assert.All(NodesWhere(model, n => n.Y == 10), i => Assert.Equal(-6 * (3.0 / 1000 + 4.0 / 200 + 3.0 / 50), model.GetDeformationY(i), 9));
             }
             Check(m);
-            Check(MeshRefiner.Refine(m));
+            Check(Refined(m));
 
             var text = new StringWriter();
             m.Write(text);
@@ -406,7 +414,7 @@ namespace FEMaster.Tests
             Assert.Equal(m.Regions.Single() with { Relaxation = back.Regions.Single().Relaxation }, back.Regions.Single());
             Assert.Equal(m.Regions.Single().Relaxation, back.Regions.Single().Relaxation);
             Assert.Equal(9, AreaOf(back, 2), 8);
-            Assert.Equal(9, AreaOf(MeshRefiner.Refine(m), 2), 8);
+            Assert.Equal(9, AreaOf(Refined(m), 2), 8);
             string bad = text.ToString().Replace("%!region 2 ", "%!region 7 ");
             Exception problem = null;
             Assert.Null(Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(bad)), e => problem = e));
@@ -894,7 +902,36 @@ namespace FEMaster.Tests
             Assert.All(m.Elements, e => Assert.True(Longest(e) < 1.5 * (1 + 0.2 * (Distance(e) + Longest(e)))));
             Assert.Contains(m.Elements, e => Longest(e) > 8);
             Assert.Equal(6000, AreaOf(m, 0), 6);
-            Assert.Equal(0.1, MeshRefiner.Refine(m).MeshGrowth);
+            Assert.Equal(0.1, Refined(m).MeshGrowth);
+        }
+
+        // The next mesh must not be coarser than the refined one, in layers and outlines with their own size too.
+        [Fact]
+        public void ARefinedMeshKeepsItsSizesWhenItIsGeneratedAgain()
+        {
+            var m = new Model { MeshSize = 2, Contours = new[] { Rect(0, 0, 20, 10), Rect(2, 6, 8, 9) }, Layers = new[] { new Layer(4, 100, 0.3, 0.8) } };
+            m.Regions = new[] { new Region(1, 50, 0.3, 0.6) };
+            MeshGenerator.Generate(m);
+            var editor = new ModelEditor();
+            editor.Open(m);
+            editor.RefineMesh();
+            Assert.Equal(4 * m.ElementsNo, editor.Model.ElementsNo);
+            Assert.Equal(new[] { 1, 0.4, 0.3 }, editor.Model.Materials.Select(x => x.MeshSize));
+            Assert.Equal(new[] { 2, 0.8, 0.6 }, m.Materials.Select(x => x.MeshSize)); // undo gets the old ones back
+        }
+
+        [Fact]
+        public void TheReportUsesOneDecimalSeparator()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("hu-HU");
+                var m = Sample("rect");
+                m.Analyse();
+                Assert.DoesNotMatch(@"\d\.\d", m.Report());
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         // Expected values: layered elastic theory with slip = shear stress / bond between the asphalt and the base.
@@ -1747,7 +1784,7 @@ namespace FEMaster.Tests
             var m = Sample("smallrect");
             m.Supports = Array.Empty<Support>();
             m.SetSupport(Enumerable.Range(0, supportedNodes).ToList(), true, true); // can still rotate
-            for (int i = 0; i < refinements; i++) m = MeshRefiner.Refine(m);
+            for (int i = 0; i < refinements; i++) m = Refined(m);
             Assert.Throws<InvalidOperationException>(() => m.Analyse());
             Assert.False(m.HasResults);
         }
@@ -1847,7 +1884,7 @@ namespace FEMaster.Tests
         {
             var m = Meshed(5, Rect(0, 0, 10, 10));
             m.SetSupport(NodesWhere(m, n => n.X == 0), true, false);
-            m = MeshRefiner.Refine(m);
+            m = Refined(m);
             Assert.Equal(NodesWhere(m, n => n.X == 0), m.Supports.Select(s => s.NodeNo - 1).OrderBy(i => i));
             Assert.All(m.Supports, s => Assert.Equal((1, 0), (s.RestraintX, s.RestraintY)));
         }

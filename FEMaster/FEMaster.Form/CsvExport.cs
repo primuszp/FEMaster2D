@@ -35,11 +35,8 @@ namespace FEMaster.Form
             var (x, y) = Names.Axes(m);
             var values = Values(m);
             var corners = new SortedDictionary<(int Node, int Material), int>();
-            for (int i = 0; i < m.ElementsNo * 3; i++)
-            {
-                var e = m.Elements[i / 3];
-                corners.TryAdd(((i % 3 == 0 ? e.Node1 : i % 3 == 1 ? e.Node2 : e.Node3) - 1, m.MaterialOf(i / 3)), i);
-            }
+            for (int i = 0; i < m.ElementsNo * 3; i++) corners.TryAdd((m.CornerNode(i), m.MaterialOf(i / 3)), i);
+
             Row(writer, culture, new object[] { "Node", x, y, "Material" }.Concat(Headers(m)));
             foreach (var ((node, material), corner) in corners)
                 Row(writer, culture, new object[] { node + 1, m.Nodes[node].X, m.Nodes[node].Y, Names.Material(material, m) }.Concat(values.Select(v => (object)v[corner])));

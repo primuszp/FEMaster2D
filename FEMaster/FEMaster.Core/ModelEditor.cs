@@ -70,6 +70,9 @@ namespace FEMaster.Core
             });
         }
 
+        /// <summary>Splits every element into four.</summary>
+        public void RefineMesh() => Apply(MeshRefiner.Refine);
+
         /// <summary>Fills an outline with its own material; null takes it away.</summary>
         public void SetRegion(int contour, Material material)
         {

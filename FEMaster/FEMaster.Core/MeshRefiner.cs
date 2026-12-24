@@ -3,100 +3,69 @@ using System.Linq;
 
 namespace FEMaster.Core
 {
-    // Uniform 1-to-4 triangle refinement by edge midpoint splitting.
+    // Uniform refinement: the middles of the sides split every triangle into four.
     //
     //        n3
     //       /  \
-    //     m13 - m23
+    //     m31 - m23
     //     / \  / \
     //    n1 - m12 - n2
     //
-    // Each original triangle becomes 4 child triangles.
-    // Shared edges produce only one midpoint node (dictionary lookup).
     public static class MeshRefiner
     {
-        public static Model Refine(Model source)
+        /// <summary>Loads stay on their nodes. The element sizes of a generated mesh become those of the refined one.</summary>
+        public static void Refine(Model model)
         {
-            var edgeMid = new Dictionary<long, int>(); // edge key → new node index (1-based)
-            var nodes   = new List<Node>(source.NodesNo * 2);
-            var elems   = new List<TriangleElement>(source.ElementsNo * 4);
+            var nodes = new List<Node>(model.Nodes);
+            var elements = new List<TriangleElement>(model.ElementsNo * 4);
+            var middles = new Dictionary<(int, int), int>(); // node number in the middle of a side
 
-            // Copy original nodes
-            for (int i = 0; i < source.NodesNo; i++)
-                nodes.Add(new Node(source.Nodes[i].NodeNo,
-                                   source.Nodes[i].X,
-                                   source.Nodes[i].Y));
-
-            int nextNodeNo = source.NodesNo + 1;
-            int nextElemNo = 1;
-
-            for (int e = 0; e < source.ElementsNo; e++)
+            foreach (var e in model.Elements)
             {
-                int a = source.Elements[e].Node1;
-                int b = source.Elements[e].Node2;
-                int c = source.Elements[e].Node3;
-
-                int mab = GetOrCreateMidpoint(a, b, ref nextNodeNo, nodes, source, edgeMid);
-                int mbc = GetOrCreateMidpoint(b, c, ref nextNodeNo, nodes, source, edgeMid);
-                int mca = GetOrCreateMidpoint(c, a, ref nextNodeNo, nodes, source, edgeMid);
-
-                // 4 sub-triangles (same winding as parent)
-                elems.Add(new TriangleElement(nextElemNo++, a,   mab, mca));
-                elems.Add(new TriangleElement(nextElemNo++, mab, b,   mbc));
-                elems.Add(new TriangleElement(nextElemNo++, mca, mbc, c  ));
-                elems.Add(new TriangleElement(nextElemNo++, mab, mbc, mca));
+                int m12 = Middle(e.Node1, e.Node2), m23 = Middle(e.Node2, e.Node3), m31 = Middle(e.Node3, e.Node1);
+                Add(e.Node1, m12, m31); // turned the same way as the whole
+                Add(m12, e.Node2, m23);
+                Add(m31, m23, e.Node3);
+                Add(m12, m23, m31);
             }
-
-            var result = source.Snapshot(); // loads stay on the original nodes
-            result.ClearResults();
-            result.Nodes = nodes.ToArray();
-            if (source.IsMeshGenerated) result.MeshSize = MeshGenerator.ElementSize(source) / 2;
-            if (source.IsMeshGenerated) result.MeshGrowth = source.MeshGrowth / 2;
-            if (source.IsMeshGenerated) result.Layers = source.Layers.Select(l => l with { MeshSize = l.MeshSize / 2 }).ToArray();
-            if (source.IsMeshGenerated) result.Regions = source.Regions.Select(r => r with { MeshSize = r.MeshSize / 2 }).ToArray();
-            result.Elements = elems.ToArray();
 
             // A supported boundary edge stays supported along its whole length.
-            var restraint = new Dictionary<int, (int X, int Y)>();
-            foreach (var s in source.Supports)
+            var fix = new Dictionary<int, (int X, int Y)>();
+            foreach (var s in model.Supports)
             {
-                restraint.TryGetValue(s.NodeNo, out var r);
-                restraint[s.NodeNo] = (r.X | s.RestraintX, r.Y | s.RestraintY);
+                fix.TryGetValue(s.NodeNo, out var r);
+                fix[s.NodeNo] = (r.X | s.RestraintX, r.Y | s.RestraintY);
             }
-            var supports = new List<Support>(source.Supports);
-            foreach (var (i, j, _) in source.BoundaryEdges())
+            var supports = new List<Support>(model.Supports);
+            foreach (var (i, j, _) in model.BoundaryEdges())
             {
-                if (!restraint.TryGetValue(i + 1, out var p) || !restraint.TryGetValue(j + 1, out var q)) continue;
+                if (!fix.TryGetValue(i + 1, out var p) || !fix.TryGetValue(j + 1, out var q)) continue;
                 if ((p.X & q.X) == 1 || (p.Y & q.Y) == 1)
-                    supports.Add(new Support(supports.Count + 1, edgeMid[EdgeKey(i + 1, j + 1)], p.X & q.X, p.Y & q.Y));
+                    supports.Add(new Support(supports.Count + 1, Middle(i + 1, j + 1), p.X & q.X, p.Y & q.Y));
             }
-            result.Supports = supports.ToArray();
 
-            return result;
+            if (model.IsMeshGenerated)
+            {
+                model.MeshSize = MeshGenerator.ElementSize(model) / 2;
+                model.MeshGrowth /= 2;
+                model.Layers = model.Layers.Select(l => l with { MeshSize = l.MeshSize / 2 }).ToArray();
+                model.Regions = model.Regions.Select(r => r with { MeshSize = r.MeshSize / 2 }).ToArray();
+            }
+            model.ClearResults();
+            model.Nodes = nodes.ToArray();
+            model.Elements = elements.ToArray();
+            model.Supports = supports.ToArray();
+
+            void Add(int a, int b, int c) => elements.Add(new TriangleElement(elements.Count + 1, a, b, c));
+
+            int Middle(int a, int b)
+            {
+                var side = a < b ? (a, b) : (b, a);
+                if (middles.TryGetValue(side, out int middle)) return middle;
+                Node p = model.Nodes[a - 1], q = model.Nodes[b - 1];
+                nodes.Add(new Node(nodes.Count + 1, (p.X + q.X) * 0.5, (p.Y + q.Y) * 0.5));
+                return middles[side] = nodes.Count;
+            }
         }
-
-        private static int GetOrCreateMidpoint(
-            int a, int b,
-            ref int nextNodeNo,
-            List<Node> nodes,
-            Model source,
-            Dictionary<long, int> edgeMid)
-        {
-            long key = EdgeKey(a, b);
-            if (edgeMid.TryGetValue(key, out int mid))
-                return mid;
-
-            // Create midpoint node
-            double x = (source.Nodes[a - 1].X + source.Nodes[b - 1].X) * 0.5;
-            double y = (source.Nodes[a - 1].Y + source.Nodes[b - 1].Y) * 0.5;
-            nodes.Add(new Node(nextNodeNo, x, y));
-            edgeMid[key] = nextNodeNo;
-            return nextNodeNo++;
-        }
-
-        // Symmetric edge key: same value for (a,b) and (b,a)
-        private static long EdgeKey(int a, int b) =>
-            a < b ? ((long)a << 32) | (uint)b
-                  : ((long)b << 32) | (uint)a;
     }
 }

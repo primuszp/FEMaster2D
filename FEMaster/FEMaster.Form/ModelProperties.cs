@@ -59,7 +59,7 @@ namespace FEMaster.Form
         public OutlineProperties(ModelEditor editor, int contour) { this.editor = editor; this.contour = contour; }
 
         [Category("Outline"), DisplayName("Own material"), Description(RegionProperties.Help)]
-        public bool HasOwnMaterial { get => false; set { if (value) editor.SetRegion(contour, editor.Model.Materials[0] with { MeshSize = 0 }); } }
+        public bool HasOwnMaterial { get => false; set { if (value) editor.SetRegion(contour, editor.Model.ProjectMaterial with { MeshSize = 0 }); } }
     }
 
     /// <summary>What the property panel shows for an outline with its own material.</summary>
@@ -99,10 +99,17 @@ namespace FEMaster.Form
 
         private void Edit(Action<Model> edit) => editor.Apply(m => { edit(m); m.ValidateMaterial(); });
 
+        private void EditMesh(Action<Model> edit) => editor.Apply(m =>
+        {
+            edit(m);
+            m.ValidateMaterial();
+            if (m.IsMeshGenerated) MeshGenerator.Generate(m);
+        });
+
         protected override Material Material
         {
-            get => Model.Materials[0];
-            set => Edit(m => (m.YoungModulus, m.PoissonRatio, m.Relaxation, m.Thermal, m.Density) = (value.YoungModulus, value.PoissonRatio, value.Relaxation, value.Thermal, value.Density));
+            get => Model.ProjectMaterial;
+            set => Edit(m => m.ProjectMaterial = value);
         }
 
         [Category("Weight and rotation"), Description("Acceleration of gravity, downwards; acts on every material with a density. 9810 in mm/s2, 0 = no weight.")]
@@ -126,18 +133,13 @@ namespace FEMaster.Form
             get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, Density = l.Density, Relaxation = RelaxationRow.From(l.Relaxation),
                 Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
                 C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
-            set => editor.Apply(m =>
+            set => EditMesh(m => m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize)
             {
-                m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize) 
-                {
-                    Bond = r.Bond,
-                    Density = r.Density,
-                    Relaxation = RelaxationRow.ToTerms(r.Relaxation),
-                    Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
-                }).ToArray();
-                m.ValidateMaterial();
-                if (m.IsMeshGenerated) MeshGenerator.Generate(m);
-            });
+                Bond = r.Bond,
+                Density = r.Density,
+                Relaxation = RelaxationRow.ToTerms(r.Relaxation),
+                Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
+            }).ToArray());
         }
 
         [Category("Section"), Description("Not used by axisymmetric problems.")]
@@ -192,28 +194,10 @@ namespace FEMaster.Form
         public bool QuadraticElements { get => Model.QuadraticElements; set => Edit(m => m.QuadraticElements = value); }
 
         [Category("Mesh"), DisplayName("Element size"), Description("Largest element size; 0 = automatic.")]
-        public double MeshSize
-        {
-            get => Model.MeshSize;
-            set => editor.Apply(m =>
-            {
-                m.MeshSize = value;
-                m.ValidateMaterial();
-                if (m.IsMeshGenerated) MeshGenerator.Generate(m);
-            });
-        }
+        public double MeshSize { get => Model.MeshSize; set => EditMesh(m => m.MeshSize = value); }
 
         [Category("Mesh"), DisplayName("Size growth"), Description("Elements may be this much larger for each unit of distance from the loads on the outlines; the element sizes are then those at the load. 0 = the same everywhere, 0.1 suits most bodies.")]
-        public double MeshGrowth
-        {
-            get => Model.MeshGrowth;
-            set => editor.Apply(m =>
-            {
-                m.MeshGrowth = value;
-                m.ValidateMaterial();
-                if (m.IsMeshGenerated) MeshGenerator.Generate(m);
-            });
-        }
+        public double MeshGrowth { get => Model.MeshGrowth; set => EditMesh(m => m.MeshGrowth = value); }
 
         [Category("Mesh")] public int Nodes => Model.NodesNo;
         [Category("Mesh")] public int Elements => Model.ElementsNo;

@@ -31,25 +31,21 @@ namespace FEMaster.Core
                 var nodes = mesh.Connectivity.AsSpan(i * mesh.PerElement, mesh.PerElement);
                 Node a = mesh.Nodes[nodes[0]], b = mesh.Nodes[nodes[1]], c = mesh.Nodes[nodes[2]];
                 double area = Math.Abs(CsTriangle.SignedDoubleArea(a, b, c)) / 2, outward = Rotation * Rotation;
-                foreach (var (at, weight) in QuadraticTriangle.Gauss)
+                foreach (var (p, q, r, weight) in QuadraticTriangle.Gauss)
                 {
-                    for (int k = 0; k < 3; k++)
+                    double x = p * a.X + q * b.X + r * c.X, y = p * a.Y + q * b.Y + r * c.Y;
+                    double mass = material.Density * weight * area * (axisymmetric ? 2 * Math.PI * x : Thickness);
+                    double fx = mass * outward * x, fy = mass * ((axisymmetric ? 0 : outward * y) - Gravity);
+                    if (nodes.Length == 3) (shape[0], shape[1], shape[2]) = (p, q, r);
+                    else
                     {
-                        double p = k == 0 ? 1 - 2 * at : at, q = k == 1 ? 1 - 2 * at : at, r = k == 2 ? 1 - 2 * at : at;
-                        double x = p * a.X + q * b.X + r * c.X, y = p * a.Y + q * b.Y + r * c.Y;
-                        double mass = material.Density * weight * area * (axisymmetric ? 2 * Math.PI * x : Thickness);
-                        double fx = mass * outward * x, fy = mass * ((axisymmetric ? 0 : outward * y) - Gravity);
-                        if (nodes.Length == 3) (shape[0], shape[1], shape[2]) = (p, q, r);
-                        else
-                        {
-                            (shape[0], shape[1], shape[2]) = (p * (2 * p - 1), q * (2 * q - 1), r * (2 * r - 1));
-                            (shape[3], shape[4], shape[5]) = (4 * p * q, 4 * q * r, 4 * r * p);
-                        }
-                        for (int n = 0; n < nodes.Length; n++)
-                        {
-                            loads[nodes[n] * 2] += shape[n] * fx;
-                            loads[nodes[n] * 2 + 1] += shape[n] * fy;
-                        }
+                        (shape[0], shape[1], shape[2]) = (p * (2 * p - 1), q * (2 * q - 1), r * (2 * r - 1));
+                        (shape[3], shape[4], shape[5]) = (4 * p * q, 4 * q * r, 4 * r * p);
+                    }
+                    for (int n = 0; n < nodes.Length; n++)
+                    {
+                        loads[nodes[n] * 2] += shape[n] * fx;
+                        loads[nodes[n] * 2 + 1] += shape[n] * fy;
                     }
                 }
             }

@@ -33,8 +33,7 @@ namespace FEMaster.Core
             m.MeshSize = Radius / 8;
             m.MeshGrowth = 0.1;
 
-            Material top = Layers[0].Material;
-            (m.YoungModulus, m.PoissonRatio, m.Relaxation, m.Thermal, m.Density) = (top.YoungModulus, top.PoissonRatio, top.Relaxation, top.Thermal, top.Density);
+            m.ProjectMaterial = Layers[0].Material;
             var layers = new List<Layer>();
             double depth = 0;
             for (int i = 1; i < Layers.Length; i++)
