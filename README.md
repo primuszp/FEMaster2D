@@ -172,6 +172,10 @@ for all of its border. It is the shear stress that makes the two sides slip by o
 empty = fully bonded. The two sides never open or overlap. At a selected node the status bar
 shows the slip; its displacement is that of the upper layer, or of the material around the shape. The bond itself does not creep or depend on temperature.
 
+**Every combination works:** elastic, viscoelastic and yielding materials, heat, both kinds of element, bonds, contact and infinite edges can be used in plane stress, plane strain and
+axisymmetric models, and a material can be given to the project, to a layer or to an outline with the same result. The exceptions: one material cannot both relax and yield, soil without cohesion
+has no strength in plane stress, and a second wheel needs an axisymmetric model of elastic, bonded layers.
+
 **Contact with friction:** enter a friction coefficient instead of a bond: *Friction at the edge* of a shape, or *Friction at the top* of a layer. The two sides can then open, and hold each other only
 while they are pressed together, up to friction x pressure; 0 = smooth. This suits footings, retaining walls, sleeves on shafts, pins in holes, or soil in a mould.
 Where a part slides or lifts off without end, the program tells at which share of the load. What is left after unloading depends on the way there, so use
@@ -238,7 +242,9 @@ If the results of all moments take more than about 1 GB, only those at the corne
 **Pavements:** *File, Pavement...* opens a table of layers: thickness, Young's modulus, Poisson's ratio and the bond to the layer above, or a friction coefficient instead. One layer is a
 half-space, and there is no upper limit; 20 thin layers take about two seconds. The lowest layer always goes on to infinity. The size of the model, the infinite
 edges, the pressure and the mesh follow from the table, so only **Run** is left. If the model is a pavement already, the same command opens its
-layers to change them; curves, temperatures, relaxation and fatigue constants stay. For the life of the pavement give the number of asphalt layers:
+layers to change them; curves, temperatures, relaxation and fatigue constants stay. *Problem type* in the table chooses the load: a circle (axisymmetric), a strip without end such as a
+track, a wall or an embankment (plane strain), or a plate that is loaded on its edge (plane stress); for the last two the right half of the body is drawn. Under a strip the stresses and
+strains are those of theory, but the deflection has no fixed value: it grows with the depth of the model. For the life of the pavement give the number of asphalt layers:
 the largest strain at the bottom of any of them counts.
 
 ![Pavement of twelve layers](assets/pavement-layers.png)
