@@ -206,6 +206,25 @@ namespace FEMaster.Tests
             }
         }
 
+        // A piston pushed into five layers of soil in a steel mould. The soil has no dilation, so it slips from one state into another on the way.
+        [Fact]
+        public void CbrTestRunsToTheEndAndIsInBalance()
+        {
+            var m = Model.Load(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Samples", "cbr.fem")), e => throw e);
+            m.Layers = m.Layers.Select(l => l with { MeshSize = l.MeshSize * 1.5 }).ToArray();
+            m.MeshSize *= 1.5;
+            Solve(m, false);
+            Assert.Null(m.Failure);
+
+            double Force(TimeStep s, double y) => Enumerable.Range(0, m.NodesNo).Where(i => Math.Abs(m.Nodes[i].Y - y) < 1e-6).Sum(i => s.Reactions[i * 2 + 1]);
+            double At(double depth) => -Force(m.TimeSteps.MinBy(s => Math.Abs(s.Time - depth / 1.27 * 60)), 160);
+            Assert.InRange(At(2.5) / 13200, 0.22, 0.26);
+            Assert.InRange(At(5) / 20000, 0.25, 0.30);
+            double steel = 7.85e-9 * Math.PI * (85 * 85 * 10 + (85 * 85 - 75 * 75) * 150 + 25 * 25 * 40), soil = 2e-9 * Math.PI * 75 * 75 * 120;
+            foreach (var s in m.TimeSteps) Assert.Equal((steel + soil) * 9810 + 4.5 * 9.81, Force(s, -10) + Force(s, 160), 1);
+            Assert.Contains("Force of the support that moves by (0, -7.5), outline 3, edge 3:", m.Report());
+        }
+
         [Fact]
         public void WeightComesBeforeTheLoad()
         {

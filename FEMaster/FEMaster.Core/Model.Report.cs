@@ -66,6 +66,17 @@ namespace FEMaster.Core
             for (int i = 0; i < NodesNo; i++) sb.AppendLine($"{i + 1}\t\t{Deformations[i * 2]}\t\t{Deformations[i * 2 + 1]}");
             sb.AppendLine("");
 
+            foreach (var c in Conditions.Where(c => c.IsMoved))
+            {
+                var nodes = c.IsPoint ? NodesOn(Contours[c.Contour], c.First, 0, BoundaryEdges())
+                    : EdgesOn(Contours[c.Contour], c.First, c.Count, BoundaryEdges()).SelectMany(e => new[] { e.A, e.B }).ToHashSet();
+                sb.AppendLine($"Force of the support that moves by ({c.MoveX}, {c.MoveY}), outline {c.Contour + 1}, {(c.IsPoint ? "point" : "edge")} {c.First + 1}:");
+                sb.AppendLine("time\t\tshare of the way\tFx\t\tFy");
+                foreach (var s in TimeSteps)
+                    sb.AppendLine($"{s.Time}\t\t{(c.Curve > 0 ? Curves[c.Curve - 1] : Always).At(s.Time, true):G6}\t\t{nodes.Sum(n => s.Reactions[n * 2]):G6}\t\t{nodes.Sum(n => s.Reactions[n * 2 + 1]):G6}");
+                sb.AppendLine();
+            }
+
             sb.AppendLine("Reactions:");
             sb.AppendLine("Node\t\tRx\t\tRy");
             for (int i = 0; i < NodesNo; i++)

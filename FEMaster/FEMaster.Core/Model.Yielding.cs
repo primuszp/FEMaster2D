@@ -29,6 +29,8 @@ namespace FEMaster.Core
             public readonly double[] Forces; // what the elastic forces are too large by
             public readonly double[] Tangent, Symmetric;
             public bool Yields;
+            public double Drag; // resists every move away from From, as a share of the elastic stiffness
+            public double[] From;
 
             public YieldingPart(int[] nodes, int material, YieldPoint[] points, YieldLaw law) : base(nodes, material, new double[nodes.Length * nodes.Length * 4], null)
             {
@@ -81,6 +83,20 @@ namespace FEMaster.Core
                     AddStiffness(Tangent, point, tangent);
                     AddStiffness(Symmetric, point, symmetric);
                     point.Strain[3] = strain[3] + free;
+                }
+                if (Drag > 0)
+                {
+                    for (int r = 0; r < n; r++)
+                        for (int c = 0; c < n; c++)
+                        {
+                            int i = Nodes[c / 2] * 2 + c % 2;
+                            Forces[r] -= Drag * Stiffness[r * n + c] * (u[i] - From[i]);
+                        }
+                    for (int i = 0; i < Tangent.Length; i++)
+                    {
+                        Tangent[i] += Drag * Stiffness[i];
+                        Symmetric[i] += Drag * Stiffness[i];
+                    }
                 }
                 // keeps the matrix away from 0 where everything yields; it only leads the solver
                 for (int i = 0; i < Symmetric.Length; i++) Symmetric[i] += 1e-4 * (Stiffness[i] - Symmetric[i]);
@@ -195,6 +211,7 @@ namespace FEMaster.Core
             public double[] Displacements { get; private set; }
 
             private double[] support; // supports as they are moved now
+            private bool jumped; // the last failure was only a jump, so try that first from now on
             private double largest; // forces at work so far; also what is left after unloading is as exact as they were
 
             public YieldSolver(List<Part> parts, bool[] free, Func<List<Part>, double[], Func<double[], double[], double[]>> factor)
@@ -222,13 +239,18 @@ namespace FEMaster.Core
                 while (done < 1)
                 {
                     double target = 1 - done - step < 1e-9 ? 1 : done + step;
-                    double[] u = Solve(start.Zip(right, (a, b) => a + target * (b - a)).ToArray(),
-                        before.Zip(moves, (a, b) => a + target * (b - a)).ToArray(), scale, elastic, target,
+                    double[] now = start.Zip(right, (a, b) => a + target * (b - a)).ToArray(), at = before.Zip(moves, (a, b) => a + target * (b - a)).ToArray();
+                    double[] u = Solve(now, at, scale, elastic, target,
                         last == null ? Displacements : Displacements.Zip(last, (a, b) => a + (a - b) * (target - done) / lastStep).ToArray());
                     if (u != null && target - done > longest * (1 + 1e-9) && yielding.Any(p => p.Yields))
                     {
                         step = longest; // the path matters: go slower
                         continue;
+                    }
+                    if (u == null && (target - done <= exactly || (jumped && target - done <= longest * (1 + 1e-9))))
+                    {
+                        u = Jump(now, at, scale, elastic, target);
+                        jumped = u != null;
                     }
                     if (u == null)
                     {
@@ -252,6 +274,36 @@ namespace FEMaster.Core
                 support = before.Zip(moves, (a, b) => a + done * (b - a)).ToArray();
                 foreach (var point in yielding.SelectMany(p => p.Points)) point.FreeBefore += done * (point.Free - point.FreeBefore);
                 return done;
+            }
+
+            // Soil that dilates less than its friction angle can slip into another state all at once. A drag lets it go there
+            // in small moves, and is gone when it has come to rest. A body that cannot carry its load never does: null.
+            private double[] Jump(double[] right, double[] moves, double[] scale, Func<double[], double[], double[]> elastic, double share)
+            {
+                var points = yielding.SelectMany(p => p.Points).ToList();
+                var kept = points.Select(p => (double[])p.Plastic.Clone()).ToList();
+                double[] from = Displacements, rest = null;
+                double drag = 0.1;
+                var open = new List<double>();
+                for (int i = 0; i < 40 && drag < 100 && rest == null; i++)
+                {
+                    foreach (var p in yielding) (p.Drag, p.From) = (drag, from);
+                    double[] u = Solve(right, moves, scale, elastic, share, from);
+                    foreach (var p in yielding) p.Drag = 0;
+                    if (u == null) { drag *= 5; continue; }
+                    from = u;
+                    if (Norm(from.Zip(Displacements, (a, b) => a - b).ToArray()) > Norm(Displacements)) break; // it flows away
+                    foreach (var point in points) point.Next.CopyTo(point.Plastic, 0);
+                    Run(p => p.Try(from, share));
+                    var (left, size) = Unbalance(from, right, scale);
+                    open.Add(Norm(left) / size);
+                    if (open.Count > 10 && open[^1] > open[^11] / 2) break;
+                    if (open[^1] < 1e-3) rest = Solve(right, moves, scale, elastic, share, from);
+                    drag /= 2;
+                }
+                if (rest == null)
+                    for (int i = 0; i < points.Count; i++) kept[i].CopyTo(points[i].Plastic, 0);
+                return rest;
             }
 
             private void Run(Action<YieldingPart> action) => System.Threading.Tasks.Parallel.ForEach(yielding, action);

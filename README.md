@@ -190,6 +190,14 @@ it fails and shows the results at that load. To see what is left after unloading
 Three-node elements that yield share their change of volume with a neighbour, so that they are not too stiff; for soils with dilation use six-node elements or a fine mesh.
 A material cannot both relax and yield, a second wheel needs elastic materials, and displacements are taken as small.
 
+**Example, CBR test:** `Samples/cbr.fem` pushes a steel piston (diameter 50 mm) at 1.27 mm/min into five layers of soil with different friction angles, in a steel
+mould (inside 150 x 120 mm), under a surcharge of 4.5 kg. The movement is a moved support that follows a time curve; *Results > Show Report* lists its force over time.
+The CBR is that force divided by 13.2 kN at 2.5 mm and by 20 kN at 5 mm. The soil data are assumed, not measured. The run takes about 20 seconds.
+
+![Force on the piston](assets/cbr-curve.svg)
+
+![Plastic strain under the piston](assets/cbr.png)
+
 **Temperature:** set *At the start* for the whole body, and click edges with the **Temp.** tool to give them another temperature; heat does not pass
 through the other edges. The temperature is computed first and then acts on the stresses (not the other way round):
 - *Expansion* strains the material where it is not at the starting temperature. These strains are part of all results, also of those for the pavement life;
