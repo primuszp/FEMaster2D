@@ -9,8 +9,8 @@ namespace FEMaster.Core
     public partial class Model
     {
         /// <summary>
-        /// Results from the instant of loading on; more than one only with viscoelastic materials.
-        /// Two steps have the same time where the loads are taken off: just before and just after.
+        /// Results from the first instant on; more than one only if something changes with time.
+        /// Two steps have the same time where a load jumps: just before and just after.
         /// </summary>
         public TimeStep[] TimeSteps { get; private set; } = Array.Empty<TimeStep>();
 
@@ -34,8 +34,8 @@ namespace FEMaster.Core
                 => (Nodes, Material, Stiffness, Expansion) = (nodes, material, stiffness, expansion);
         }
 
-        /// <summary>True if there is a time to follow and something that changes in it: relaxation or heat.</summary>
-        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Relaxation.Length > 0 || Layers.Any(l => l.Relaxation.Length > 0));
+        /// <summary>True if there is a time to follow and something that changes in it: loads, relaxation or heat.</summary>
+        public bool IsTimeDependent => AnalysisTime > 0 && (IsHeatingUp || Conditions.Any(c => c.Curve > 0) || Relaxation.Length > 0 || Layers.Any(l => l.Relaxation.Length > 0));
 
         /// <summary>Takes the results of another time step as those of the model.</summary>
         public void ShowTimeStep(int index)
@@ -53,6 +53,8 @@ namespace FEMaster.Core
         {
             if (ElementsNo == 0) throw new InvalidOperationException("The model has no elements.");
             ValidateMaterial();
+            if (AnalysisTime == 0 && Conditions.Any(c => c.Curve > 0))
+                throw new InvalidOperationException("A load or temperature follows a time curve, so the analysis needs an analysis time.");
 
             var mesh = new SolverMesh(this);
             int nDof = mesh.Nodes.Length * 2;
@@ -71,7 +73,10 @@ namespace FEMaster.Core
             var free = new bool[nDof];
             foreach (int n in mesh.Connectivity) free[n * 2] = free[n * 2 + 1] = true;
 
-            var loads = new double[nDof];
+            // loads that change together, by the number of their curve
+            var loadsOf = new SortedDictionary<int, double[]>();
+            double[] LoadsOf(int curve) => loadsOf.TryGetValue(curve, out var known) ? known : loadsOf[curve] = new double[nDof];
+            var loads = LoadsOf(0);
             foreach (var load in PointLoads)
             {
                 int dof = (load.NodeNo - 1) * 2;
@@ -96,7 +101,7 @@ namespace FEMaster.Core
                     for (int d = 0; d < 2; d++) isFixed[middle * 2 + d] = isFixed[a * 2 + d] && isFixed[b * 2 + d];
                 }
             }
-            ApplyConditions(mesh, isFixed, loads);
+            ApplyConditions(mesh, isFixed, LoadsOf);
             for (int i = 0; i < nDof; i++)
                 if (isFixed[i] || (axisymmetric && i % 2 == 0 && mesh.Nodes[i / 2].X <= axis)) free[i] = false; // no radial motion on the axis
 
@@ -135,16 +140,17 @@ namespace FEMaster.Core
                 }
                 parts.Add(new Part(nodes, material, ke, forces));
             }
-            parts.AddRange(InfiniteElements(mesh, materials, loads));
+            parts.AddRange(InfiniteElements(mesh, materials, Enumerable.Range(0, nDof).Select(i => loadsOf.Values.Sum(l => l[i])).ToArray()));
 
-            var steps = FollowInTime(mesh, materials, parts, free, isFixed, loads);
+            var steps = FollowInTime(mesh, materials, parts, free, isFixed, loadsOf);
             if (HasTwoWheels)
             {
                 var find = new ElementFinder(this);
                 steps = InParallel(steps, s => AddSecondWheel(s, find));
             }
             TimeSteps = steps.ToArray();
-            ShowTimeStep(steps.FindLastIndex(s => s.IsLoaded));
+            // curves often end at a small load, so the largest displacement says more than the last moment
+            ShowTimeStep(Conditions.Any(c => c.Curve > 0) ? steps.IndexOf(steps.MaxBy(s => s.LargestDisplacement)) : Math.Max(steps.FindLastIndex(s => s.IsLoaded), 0));
         }
 
         // Poisson's ratio is constant, so the stress of a part is its elastic stress for an "effective" displacement:
@@ -152,7 +158,7 @@ namespace FEMaster.Core
         // the exact solution for a displacement that changes evenly during a step, so long steps stay stable.
         // Free (thermal) strains are remembered in the same way. A warm part relaxes faster: its time runs faster.
         private List<TimeStep> FollowInTime(SolverMesh mesh, Elasticity[] materials,
-            List<Part> parts, bool[] free, bool[] isFixed, double[] loads)
+            List<Part> parts, bool[] free, bool[] isFixed, SortedDictionary<int, double[]> loadsOf)
         {
             var order = NestedDissection.Order(mesh.Nodes, mesh.Connectivity, mesh.PerElement);
             var relaxation = Layers.Select(l => l.Relaxation).Prepend(Relaxation).ToArray();
@@ -166,8 +172,11 @@ namespace FEMaster.Core
                 part.Memory = relaxation[part.Material].Select(_ => new double[size]).ToArray();
             }
 
-            var steps = IsTimeDependent ? Steps(relaxation, thermal).ToArray() : new[] { (Step: 0.0, IsLoaded: true) };
-            var temperatures = FollowHeat(steps.Select(s => s.Step).ToArray());
+            // a load curve that nothing follows must not make steps
+            var acting = loadsOf.Where(l => l.Key > 0 || loadsOf.Count == 1 || l.Value.Any(f => f != 0)).Select(l => (Curve: LoadCurve(l.Key), Loads: l.Value, l.Key)).ToList();
+            var steps = Moments(relaxation, thermal, acting.Select(l => l.Key));
+            var kept = Kept(steps);
+            var temperatures = FollowHeat(steps);
 
             // Share of a change during a step that is still felt at its end.
             static double Felt(PronyTerm t, double step) => step == 0 ? 1 : -double.ExpM1(-step / t.Time) * t.Time / step;
@@ -184,19 +193,21 @@ namespace FEMaster.Core
             }).ToArray();
 
             // The system depends on the length of the step only, unless the relaxation changes with the temperature.
-            bool changing = IsHeatingUp && relaxation.Zip(thermal).Any(m => m.First.Length > 0 && m.Second.C1 != 0);
-            var solvers = new Dictionary<(double, int), Func<double[], double[]>>();
-            (double, int) Key(int s) => (steps[s].Step, changing ? s : 0);
+            bool changing = (IsHeatingUp || HasMovingTemperature) && relaxation.Zip(thermal).Any(m => m.First.Length > 0 && m.Second.C1 != 0);
+            // Equal steps differ by rounding, which float takes away.
+            var solvers = new Dictionary<(float, int), Func<double[], double[]>>();
+            (float, int) Key(int s) => ((float)steps[s].Step, changing ? s : 0);
+            const int most = 64; // systems kept in memory
 
             var results = new List<TimeStep>();
-            double time = 0;
-            for (int s = 0; s < steps.Length; s++)
+            for (int s = 0; s < steps.Count; s++)
             {
                 if (!solvers.ContainsKey(Key(s)))
                 {
-                    // prepares as many as the computer can do at once; the used ones are not needed again
-                    solvers.Clear();
-                    var ahead = Enumerable.Range(s, steps.Length - s).GroupBy(Key).Select(g => g.First()).Take(changing ? Environment.ProcessorCount : int.MaxValue);
+                    // prepares as many as the computer can do at once
+                    if (changing || solvers.Count >= most) solvers.Clear();
+                    var ahead = Enumerable.Range(s, steps.Count - s).Where(k => !solvers.ContainsKey(Key(k))).DistinctBy(Key)
+                        .Take(changing ? Environment.ProcessorCount : most - solvers.Count).ToList();
                     foreach (var (key, ready) in InParallel(ahead, k =>
                     {
                         double[] own = OwnSteps(k);
@@ -204,8 +215,14 @@ namespace FEMaster.Core
                     })) solvers[key] = ready;
                 }
 
-                var (step, isLoaded) = steps[s];
-                time += step;
+                var loads = new double[free.Length];
+                bool isLoaded = false;
+                foreach (var (curve, full, _) in acting)
+                {
+                    double factor = steps[s].Factor(curve);
+                    isLoaded |= factor != 0;
+                    for (int i = 0; i < loads.Length; i++) loads[i] += factor * full[i];
+                }
                 double[] ownSteps = OwnSteps(s);
 
                 // what the stresses would be if nothing moved in this step, but the temperature changed
@@ -237,7 +254,7 @@ namespace FEMaster.Core
                     }
                 }
                 double[] past = Forces(parts, free.Length);
-                double[] u = solvers[Key(s)](past.Select((f, i) => (isLoaded ? loads[i] : 0) - f).ToArray());
+                double[] u = solvers[Key(s)](past.Select((f, i) => loads[i] - f).ToArray());
 
                 for (int p = 0; p < parts.Count; p++)
                 {
@@ -255,7 +272,7 @@ namespace FEMaster.Core
                             part.Effective[i] += part.Memory[k][i] += felt * part.Present[i];
                     }
                 }
-                results.Add(Collect(mesh, materials, parts, isFixed, isLoaded ? loads : new double[loads.Length], time, isLoaded, u, temperatures[s]));
+                if (kept(steps[s])) results.Add(Collect(mesh, materials, parts, isFixed, loads, steps[s].Time, isLoaded, u, temperatures[s]));
             }
             return results;
         }
@@ -271,30 +288,6 @@ namespace FEMaster.Core
             {
                 ExceptionDispatchInfo.Throw(e.InnerException);
                 throw;
-            }
-        }
-
-        // Step lengths, short after each change of the load and then longer and longer. A step of 0 is the change itself.
-        private IEnumerable<(double Step, bool IsLoaded)> Steps(PronyTerm[][] relaxation, Thermal[] thermal)
-        {
-            // nothing gets warmer than the start and the edges
-            double warmest = Conditions.Where(c => c.Kind == ConditionKind.Temperature).Select(c => c.X).Append(InitialTemperature).Max();
-            double fastest = relaxation.SelectMany((terms, m) => terms.Select(t => t.Time * thermal[m].Shift(warmest))).DefaultIfEmpty(0).Min();
-            double loaded = LoadDuration > 0 ? Math.Min(LoadDuration, AnalysisTime) : AnalysisTime;
-            foreach (var (length, isLoaded) in new[] { (loaded, true), (AnalysisTime - loaded, false) })
-            {
-                if (length <= 0) continue;
-                yield return (0, isLoaded);
-
-                const int equal = 5; // steps before the length doubles
-                double step = Math.Clamp(fastest / 10, length / 1e4, length / 20), rest = length;
-                for (; rest > 2 * equal * step; step *= 2)
-                {
-                    for (int i = 0; i < equal; i++) yield return (step, isLoaded);
-                    rest -= equal * step;
-                }
-                int count = (int)Math.Ceiling(rest / step - 1e-9);
-                for (int i = 0; i < count; i++) yield return (rest / count, isLoaded);
             }
         }
 

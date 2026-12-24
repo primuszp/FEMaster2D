@@ -34,10 +34,10 @@ namespace FEMaster.Core
         /// <summary>How the stiffness of the project material falls with time; empty = elastic.</summary>
         public PronyTerm[] Relaxation { get; set; } = Array.Empty<PronyTerm>();
 
-        /// <summary>How long viscoelastic materials are followed; 0 = only the instant of loading.</summary>
+        /// <summary>How long changes with time are followed; 0 = only the first instant.</summary>
         public double AnalysisTime { get; set; }
 
-        /// <summary>The loads act from time 0 for this long; 0 = they stay on.</summary>
+        /// <summary>Loads without a time curve act from time 0 for this long; 0 = they stay on.</summary>
         public double LoadDuration { get; set; }
 
         private Layer[] layers = Array.Empty<Layer>();
@@ -338,6 +338,7 @@ namespace FEMaster.Core
             if (!double.IsFinite(InitialTemperature)) throw new InvalidOperationException("A temperature must be a finite number.");
             if (!(AnalysisTime >= 0 && LoadDuration >= 0) || double.IsInfinity(AnalysisTime + LoadDuration))
                 throw new InvalidOperationException("A time cannot be negative.");
+            foreach (var curve in Curves) curve.Validate();
             foreach (var layer in Layers) Validate(layer);
             if (Layers.Select(l => l.Top).Distinct().Count() < Layers.Length)
                 throw new InvalidOperationException("Two layers have the same top.");
@@ -513,6 +514,7 @@ namespace FEMaster.Core
             var contours = new List<(double, double)[]>();
             var conditions = new List<string[]>();
             var layers = new List<Layer>();
+            var curves = new List<TimeCurve>();
             var thermals = new List<(int Material, Thermal Values)>();
             var relaxations = new List<(int Material, PronyTerm[] Terms)>();
             var lines = new Queue<(int No, string Text)>();
@@ -541,7 +543,9 @@ namespace FEMaster.Core
                 else throw new InvalidDataException("A relaxation refers to a layer that does not exist.");
             }
             model.Layers = layers.ToArray();
-            model.Conditions = conditions.Select(c => ReadCondition(c, contours)).ToArray();
+            model.Curves = curves.ToArray();
+            foreach (var curve in curves) curve.Validate();
+            model.Conditions = conditions.Select(c => ReadCondition(c, contours, curves.Count)).ToArray();
 
             var header = Next(7);
             int nodes = Count(header[0]), elements = Count(header[1]), loads = Count(header[2]), supports = Count(header[3]);
@@ -625,8 +629,13 @@ namespace FEMaster.Core
                     model.AsphaltFatigue = new FatigueLaw(Number(parts[1]), Number(parts[2]));
                     model.SubgradeFatigue = new FatigueLaw(Number(parts[3]), Number(parts[4]));
                 }
+                else if (parts[0] == "curve" && Array.IndexOf(parts, "name") is >= 4 and var name && name % 2 == 0)
+                {
+                    curves.Add(new TimeCurve(string.Join(" ", parts.Skip(name + 1)), Number(parts[1]), Enumerable.Range(1, name / 2 - 1)
+                        .Select(i => (Number(parts[2 * i]), Number(parts[2 * i + 1]))).ToArray()));
+                }
                 else if (parts.Length == 1 && parts[0] == "quadratic") model.QuadraticElements = true;
-                else if (parts.Length == 7 && parts[0] == "condition") conditions.Add(parts);
+                else if (parts.Length is 7 or 8 && parts[0] == "condition") conditions.Add(parts);
                 else if (parts.Length == 5 && parts[0] == "layer")
                     layers.Add(new Layer(Number(parts[1]), Number(parts[2]), Number(parts[3]), Number(parts[4])));
                 else if (parts.Length >= 7 && parts.Length % 2 == 1 && parts[0] == "contour")
@@ -691,8 +700,11 @@ namespace FEMaster.Core
             foreach (var contour in Contours)
                 writer.WriteLine(Directive + "contour " + string.Join(" ", contour.Select(p => FormattableString.Invariant($"{p.X:R} {p.Y:R}"))));
 
+            foreach (var c in Curves)
+                writer.WriteLine($"{Directive}curve {FormattableString.Invariant($"{c.Period:R}")} "
+                    + string.Join(" ", c.Points.Select(p => FormattableString.Invariant($"{p.Time:R} {p.Factor:R}"))) + " name " + c.Name.ReplaceLineEndings(" "));
             foreach (var c in Conditions)
-                Line($"{Directive}condition {c.Kind} {c.Contour} {c.First} {c.Count} {c.X:R} {c.Y:R}");
+                Line($"{Directive}condition {c.Kind} {c.Contour} {c.First} {c.Count} {c.X:R} {c.Y:R}{(c.Curve > 0 ? " " + c.Curve : "")}");
 
             writer.WriteLine("\n%node number, x, y");
             foreach (var n in Nodes) Line($"{n.NodeNo}, {n.X:R}, {n.Y:R}");

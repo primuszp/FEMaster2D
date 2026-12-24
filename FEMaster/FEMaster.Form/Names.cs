@@ -43,6 +43,7 @@ namespace FEMaster.Form
                     new[] { (Name: x, Value: c.X), (Name: y, Value: c.Y) }.Where(f => f.Value != 0).Select(f => $"{f.Name}: {f.Value:G5}")),
                 _ => c.X != 0 && c.Y != 0 ? "Fixed" : "Fixed in " + (c.X != 0 ? x : y)
             };
+            if (c.Curve > 0) value += $" × {m.Curves[c.Curve - 1].Name}";
             string place = c.IsPoint ? $"point {c.First + 1}" : c.Count == 1 ? $"edge {c.First + 1}" : $"{c.Count} edges";
             return $"{value}   ·   outline {c.Contour + 1}, {place}";
         }

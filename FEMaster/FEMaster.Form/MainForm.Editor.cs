@@ -24,6 +24,7 @@ namespace FEMaster.Form
         private Panel timeBar;
         private TrackBar timeSlider;
         private Label timeLabel;
+        private Chart history;
         private ToolStripItem undoItem, redoItem, meshItem;
         private string fileName;
         private bool isAnalysing;
@@ -106,9 +107,13 @@ namespace FEMaster.Form
         {
             timeSlider = new TrackBar { Dock = DockStyle.Fill, TickStyle = TickStyle.None, LargeChange = 5, BackColor = Theme.Bar, AccessibleName = "Time of the shown results" };
             timeLabel = new Label { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(330), TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Text };
-            timeBar = new Panel { Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(32), BackColor = Theme.Bar, Visible = false };
-            timeBar.Controls.Add(timeSlider);
-            timeBar.Controls.Add(timeLabel);
+            history = new Chart { Dock = DockStyle.Fill };
+            var row = new Panel { Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(32) };
+            row.Controls.Add(timeSlider);
+            row.Controls.Add(timeLabel);
+            timeBar = new Panel { Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(150), BackColor = Theme.Bar, Visible = false };
+            timeBar.Controls.Add(history);
+            timeBar.Controls.Add(row);
             timeSlider.Scroll += (s, e) => // the user only, not a change of the range
             {
                 if (timeSlider.Value == model.CurrentStep || timeSlider.Value >= model.TimeSteps.Length) return;
@@ -129,6 +134,20 @@ namespace FEMaster.Form
             timeSlider.Value = model.CurrentStep;
             var step = model.TimeSteps[model.CurrentStep];
             timeLabel.Text = $"t = {step.Time:G4}   {(step.IsLoaded ? "loaded" : "unloaded")}   largest displacement {step.LargestDisplacement:G4}";
+            history.Mark(step.Time);
+        }
+
+        // The shown result at the selected node, or the largest displacement.
+        private void UpdateHistory()
+        {
+            if (model.TimeSteps.Length < 2) return;
+            var type = meshEntity.ShowResult;
+            if (editTool.Selection.Count == 1 && type != ResultType.None)
+            {
+                int node = editTool.Selection.First();
+                history.Display($"{Names.Of(type, model)} at node {node + 1}", model.History(type, node));
+            }
+            else history.Display("Largest displacement   (select one node to see the shown result there)", model.TimeSteps.Select(s => (s.Time, s.LargestDisplacement)).ToArray());
         }
 
         private readonly ToolStripStatusLabel coordinateLabel = new ToolStripStatusLabel();
@@ -203,6 +222,7 @@ namespace FEMaster.Form
 
             bar.Items.Add(WithIcon(new ToolStripButton("Mesh", null, (s, e) => GenerateMesh()) { ToolTipText = "Generate the mesh from the outlines (Ctrl+G)" }, Icons.Mesh));
             bar.Items.Add(WithIcon(new ToolStripButton("Run", null, (s, e) => analyseMenuItem.PerformClick()) { ToolTipText = "Run the analysis (F5)" }, size => Icons.Symbol(Icons.Run, size, Theme.Support)));
+            bar.Items.Insert(bar.Items.Count - 2, WithIcon(new ToolStripButton("Curves", null, (s, e) => EditCurves(false)) { ToolTipText = "How loads and temperatures change with time" }, Icons.Curve));
             Add("Fit", Icons.Fit, "Zoom to fit (Ctrl+0)", FitToView);
             bar.Items.Add(new ToolStripSeparator());
 
@@ -264,20 +284,36 @@ namespace FEMaster.Form
             }
             if (mode != EditMode.Force)
                 editTool.Try(() => editor.Apply(m => m.SetSupport(nodes, mode != EditMode.FixY, mode != EditMode.FixX)));
-            else if (AskLoad(new Condition(ConditionKind.Force, 0, 0, 0, 0, 0)) is { } f)
+            else if (AskLoad(new Condition(ConditionKind.Force, 0, 0, 0, 0, 0), true) is { } f)
                 editTool.Try(() => editor.Apply(m => m.DistributeLoad(nodes, f.X, f.Y)));
         }
 
-        private (double X, double Y)? AskLoad(Condition c)
+        /// <summary>Returns the names of the curves, or null if the user cancelled.</summary>
+        private string[] EditCurves(bool addOne)
+        {
+            if (CurvesDialog.Ask(this, model.Curves, addOne) is not { } curves) return null;
+            editTool.Try(() => editor.Apply(m => m.SetCurves(curves)));
+            return model.Curves.Select(c => c.Name).ToArray();
+        }
+
+        private Condition AskLoad(Condition c) => AskLoad(c, model.Contours.Length == 0);
+
+        // Loads on single nodes cannot follow a curve.
+        private Condition AskLoad(Condition c, bool onNodes)
         {
             bool ring = model.ProblemType == ProblemTypes.Axisymmetric;
             var (x, y) = Names.Axes(model);
             if (c.Kind == ConditionKind.Temperature)
-                return ValueDialog.Ask(this, "Temperature", ("Temperature of the edge", c.X)) is { } t ? (t[0], 1) : null;
-            var values = c.Kind == ConditionKind.Pressure
-                ? ValueDialog.Ask(this, "Pressure", ("Pressure (+ pushes)", c.X))
-                : ValueDialog.Ask(this, ring ? "Total force on the full ring" : "Total force", ("F" + x, c.X), ("F" + y, c.Y));
-            return values == null ? null : (values[0], values.Length > 1 ? values[1] : 0);
+                return Ask("Temperature", ("Temperature of the edge", c.X)) is { } t ? c with { X = t.Values[0], Y = 1, Curve = t.Curve } : null;
+            var load = c.Kind == ConditionKind.Pressure ? Ask("Pressure", ("Pressure (+ pushes)", c.X))
+                : Ask(ring ? "Total force on the full ring" : "Total force", ("F" + x, c.X), ("F" + y, c.Y));
+            return load is { } l ? c with { X = l.Values[0], Y = l.Values.Length > 1 ? l.Values[1] : 0, Curve = l.Curve } : null;
+
+            (double[] Values, int Curve)? Ask(string title, params (string, double)[] fields)
+            {
+                if (onNodes) return ValueDialog.Ask(this, title, fields) is { } values ? (values, 0) : null;
+                return ValueDialog.AskWithCurve(this, title, model.Curves.Select(k => k.Name).ToArray(), c.Curve, () => EditCurves(true), fields);
+            }
         }
 
         private Condition SelectedCondition
@@ -391,6 +427,7 @@ namespace FEMaster.Form
 
         private void OnSelectionChanged()
         {
+            UpdateHistory();
             bool hasNodes = editTool.Selection.Count > 0;
             propertyGrid.SelectedObject = hasNodes ? new NodeProperties(editor, editTool) : (object)new ModelProperties(editor);
 
@@ -436,6 +473,7 @@ namespace FEMaster.Form
         // Axisymmetric problems call the directions r and z.
         private void UpdateNames()
         {
+            UpdateHistory();
             var names = Names.Results(model);
             resultButton.Text = names[(int)meshEntity.ShowResult];
             if (resultButton.DropDownItems[1].Text == names[1]) return;

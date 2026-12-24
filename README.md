@@ -34,6 +34,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Viscoelastic materials (generalized Maxwell model, Prony series) for the project and for each layer, in every problem type:
     creep under load and recovery after it, with a slider for the time
   - Temperature: steady or transient heat conduction, thermal expansion, and faster relaxation of warm viscoelastic material
+  - Time curves: every load and edge temperature can follow its own curve, once or repeated, in every problem type
   - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
     material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
   - Automatic handling of boundary conditions and support reactions
@@ -130,7 +131,7 @@ In plane problems a load that is not balanced has no finite displacement in an i
 **Viscoelastic materials:** Young's modulus is the stiffness at the instant of loading. Each *Relaxation* term is a share of it that fades
 away as `exp(-t / relaxation time)`: `E(t) = E * (1 - sum of shares + sum of share * exp(-t / time))`. The shares must stay below 1 in total,
 so a pure fluid is not possible; Poisson's ratio is constant. Set the *Analysis time*, and the *Load duration* if the load is taken off again.
-All loads act together. The slider below the drawing picks the time of every result shown, the report and the pavement life included.
+Loads that need more than on and off follow time curves (below). The slider below the drawing picks the time of every result shown, the report and the pavement life included.
 
 **Temperature:** set *At the start* for the whole body, and click edges with the **Temp.** tool to give them another temperature; heat does not pass
 through the other edges. The temperature is computed first and then acts on the stresses (not the other way round):
@@ -138,9 +139,24 @@ through the other edges. The temperature is computed first and then acts on the 
   leave it 0 to see the wheel load alone.
 - *WLF C1, C2, Tref* multiply the relaxation times by `10^(-C1 (T - Tref) / (C2 + T - Tref))`. This changes viscoelastic materials only.
 
-With a *Heat capacity* of 0 the temperature is steady from the start. Otherwise the body warms up during the *Analysis time*, while the load acts
-from the start as well. Only the ratio of conductivity to heat capacity per volume counts for the speed, for example in mm2/s.
+With a *Heat capacity* of 0 the temperature is steady from the start. Otherwise the body warms up during the *Analysis time*, while loads
+without a time curve act from the start as well. Only the ratio of conductivity to heat capacity per volume counts for the speed, for example in mm2/s.
 A second wheel allows temperatures on level edges only, and no expansion.
+
+**Time curves:** open **Curves** in the toolbar, or choose *New curve...* under *Changes with time* when you enter a load or temperature.
+A curve is a table of times and factors with straight lines between them; two rows with the same time make a jump, and *Repeats after* starts it again.
+A load is multiplied by the factor. A temperature is `start + (given - start) * factor`, so a sine curve swings around the temperature at the start.
+Set the *Analysis time*, in the same unit as the curves. Examples:
+- machine part under an alternating force: a sine curve on the force
+- passes of a wheel: a short pulse that repeats; a load that moves: pulses on neighbouring edges, each a little later
+- daily temperature: a sine curve that repeats after a day, or measured values pasted from a spreadsheet
+
+The chart above the slider shows the displayed result at the selected node over time. The body follows without inertia, so vibrations and
+impacts are not covered. Viscoelastic strain recovers in the end; permanent (plastic) strain is not computed. Loads on single nodes stay constant.
+If the results of all moments take more than about 1 GB, only those at the corners of the curves are kept.
+
+![Time curves](assets/time-curves.png)
+![Result over time](assets/time-history.png)
 
 The right mouse button pans, the wheel zooms, Esc returns to selection and Del deletes it.
 
@@ -149,7 +165,8 @@ The right mouse button pans, the wheel zooms, Esc returns to selection and Del d
 `.fem` files are comma separated text; `%` starts a comment. The optional 8th header value is the problem type: 0 plane stress, 1 plane strain, 2 axisymmetric.
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down) and `%!time`,
-thermal data in `%!thermal` (numbered in the same way) and `%!temperature`. Other readers
+thermal data in `%!thermal` (numbered in the same way) and `%!temperature`,
+time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 
 ## Technical Background

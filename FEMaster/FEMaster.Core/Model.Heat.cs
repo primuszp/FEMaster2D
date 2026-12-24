@@ -21,7 +21,7 @@ namespace FEMaster.Core
         private bool IsHeatingUp => HasTemperatureEdges && (Thermal.Capacity > 0 || Layers.Any(l => l.Thermal.Capacity > 0));
 
         /// <summary>Temperatures at the end of each step; the same array for all of them if they are steady.</summary>
-        private double[][] FollowHeat(IReadOnlyList<double> steps)
+        private double[][] FollowHeat(List<Moment> steps)
         {
             var temperature = new double[NodesNo];
             Array.Fill(temperature, InitialTemperature);
@@ -55,12 +55,13 @@ namespace FEMaster.Core
             var order = NestedDissection.Order(Nodes, connectivity, 3);
             foreach (int n in connectivity) map[n] = 0;
             var boundary = BoundaryEdges();
+            var given = new Dictionary<int, Condition>();
             foreach (var c in Conditions.Where(c => c.Kind == ConditionKind.Temperature))
             {
                 foreach (int n in NodesOn(Contours[c.Contour], c.First, c.Count, boundary))
                 {
                     map[n] = -1;
-                    temperature[n] = c.X;
+                    given[n] = c;
                 }
             }
             foreach (int n in order)
@@ -69,31 +70,48 @@ namespace FEMaster.Core
             if (!(IsHeatingUp && AnalysisTime > 0))
             {
                 // steady: a single step from anywhere leads to the end
-                var change = Rate(temperature, Factor(0, 1));
-                for (int n = 0; n < NodesNo; n++) temperature[n] += change[n];
+                var steady = Factor(0, 1);
+                for (int s = 0; s < steps.Count; s++)
+                {
+                    if (s > 0 && !HasMovingTemperature) { results[s] = results[0]; continue; }
+                    var start = WithEdges(temperature, steps[s].Time, steps[s].Step == 0);
+                    var change = Rate(start, steady);
+                    results[s] = start.Select((t, n) => t + change[n]).ToArray();
+                }
                 return results;
             }
 
             // Two stages with one matrix (SDIRK2): second order, and stable for steps of any length.
             double gamma = 1 - Math.Sqrt(0.5);
-            var solvers = new Dictionary<double, SparseCholesky>();
+            var solvers = new Dictionary<float, SparseCholesky>(); // equal steps differ by rounding
             var cold = new double[NodesNo];
             Array.Fill(cold, InitialTemperature);
             for (int s = 0; s < steps.Count; s++)
             {
-                double step = steps[s];
+                double step = steps[s].Step, end = steps[s].Time;
                 if (step == 0)
                 {
-                    results[s] = s == 0 ? cold : results[s - 1]; // the edges change right after the first moment
+                    results[s] = s == 0 ? cold : results[s - 1]; // the edges change right after this moment
                     continue;
                 }
-                if (!solvers.TryGetValue(step, out var solver)) solvers[step] = solver = Factor(1, gamma * step);
-                var first = Rate(temperature, solver);
-                var second = Rate(temperature.Select((t, n) => t + (1 - gamma) * step * first[n]).ToArray(), solver);
-                temperature = temperature.Select((t, n) => t + step * ((1 - gamma) * first[n] + gamma * second[n])).ToArray();
+                if (!solvers.TryGetValue((float)step, out var solver))
+                {
+                    if (solvers.Count >= 64) solvers.Clear();
+                    solvers[(float)step] = solver = Factor(1, gamma * step);
+                }
+                var first = Rate(WithEdges(temperature, end - (1 - gamma) * step, false), solver);
+                var second = Rate(WithEdges(temperature.Select((t, n) => t + (1 - gamma) * step * first[n]), end, false), solver);
+                temperature = WithEdges(temperature.Select((t, n) => t + step * ((1 - gamma) * first[n] + gamma * second[n])), end, false);
                 results[s] = temperature;
             }
             return results;
+
+            double[] WithEdges(IEnumerable<double> at, double time, bool after)
+            {
+                var all = at.ToArray();
+                foreach (var (n, c) in given) all[n] = TemperatureAt(c, time, after);
+                return all;
+            }
 
             SparseCholesky Factor(double ofCapacity, double ofConductivity)
             {

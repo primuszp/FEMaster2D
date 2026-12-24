@@ -11,12 +11,55 @@ namespace FEMaster.Form
     internal sealed class ValueDialog : System.Windows.Forms.Form
     {
         private readonly TextBox[] boxes;
+        private ComboBox curveBox;
 
         /// <summary>Returns the entered numbers, or null if the user cancelled.</summary>
         public static double[] Ask(IWin32Window owner, string title, params (string Label, double Value)[] fields)
         {
             using (var dialog = new ValueDialog(title, fields))
                 return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.boxes.Select(b => Parse(b.Text).Value).ToArray() : null;
+        }
+
+        /// <summary>Asks for the numbers of a load and the time curve it follows (0 = none). The last choice opens the curves, which returns the new names.</summary>
+        public static (double[] Values, int Curve)? AskWithCurve(IWin32Window owner, string title, string[] curves, int curve, Func<string[]> editCurves, params (string Label, double Value)[] fields)
+        {
+            using (var dialog = new ValueDialog(title, fields))
+            {
+                dialog.AddCurves(curves, curve, editCurves);
+                return dialog.ShowDialog(owner) == DialogResult.OK ? (dialog.boxes.Select(b => Parse(b.Text).Value).ToArray(), dialog.curveBox.SelectedIndex) : null;
+            }
+        }
+
+        private void AddCurves(string[] curves, int curve, Func<string[]> edit)
+        {
+            var table = (TableLayoutPanel)Controls[0];
+            curveBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Changes with time" };
+            var label = new Label { Text = "Changes with time", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) };
+            Fill(curves, curve);
+            int last = curve;
+            curveBox.SelectionChangeCommitted += (s, e) =>
+            {
+                if (curveBox.SelectedIndex == curveBox.Items.Count - 1)
+                {
+                    int before = curveBox.Items.Count - 2;
+                    if (edit() is { } names) Fill(names, names.Length > before ? names.Length : 0);
+                    else curveBox.SelectedIndex = last;
+                }
+                last = curveBox.SelectedIndex;
+            };
+            var buttons = table.Controls[table.Controls.Count - 1];
+            table.Controls.Add(label);
+            table.Controls.Add(curveBox);
+            table.Controls.SetChildIndex(buttons, table.Controls.Count - 1);
+
+            void Fill(string[] names, int selected)
+            {
+                curveBox.Items.Clear();
+                curveBox.Items.Add("No");
+                curveBox.Items.AddRange(names);
+                curveBox.Items.Add("New curve...");
+                curveBox.SelectedIndex = selected;
+            }
         }
 
         private ValueDialog(string title, (string Label, double Value)[] fields)

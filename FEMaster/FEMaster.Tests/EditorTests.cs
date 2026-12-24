@@ -142,14 +142,14 @@ namespace FEMaster.Tests
             Click(0, 25);
 
             tool.Mode = EditMode.Pressure;
-            tool.AskLoad = c => (5, 0);
+            tool.AskLoad = c => c with { X = 5, Y = 0 };
             Click(50, 35); // the whole circle is one edge
             Assert.Contains(new Condition(ConditionKind.Pressure, 1, 0, 32, 5, 0), editor.Model.Conditions);
             tool.Mode = EditMode.Force;
             tool.AskLoad = c => null;
             Click(100, 25);
             Assert.Equal(2, editor.Model.Conditions.Length); // cancelled
-            tool.AskLoad = c => (0, -100);
+            tool.AskLoad = c => c with { X = 0, Y = -100 };
             Click(100, 50); // corner
             Assert.Contains(new Condition(ConditionKind.Force, 0, 2, 0, 0, -100), editor.Model.Conditions);
             Assert.Null(failure);
@@ -178,7 +178,7 @@ namespace FEMaster.Tests
             Assert.Equal(0, editor.Model.SupportsNo);
             Click(0, 22);
             tool.Mode = EditMode.Force;
-            tool.AskLoad = c => (0, -100);
+            tool.AskLoad = c => c with { X = 0, Y = -100 };
             Click(100, 22);
             Assert.Empty(editor.Model.Conditions);
             Assert.Equal(-100, editor.Model.PointLoads.Sum(l => l.Fy), 9);

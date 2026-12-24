@@ -53,10 +53,10 @@ namespace FEMaster.Form
         [Category("Temperature"), DisplayName("WLF Tref"), Description("Temperature at which the relaxation times are given.")]
         public double Reference { get => Model.Thermal.Reference; set => Edit(m => m.Thermal = m.Thermal with { Reference = value }); }
 
-        [Category("Time"), DisplayName("Analysis time"), Description("How long relaxation and heat are followed, in the unit of the relaxation times; 0 = only the instant of loading.")]
+        [Category("Time"), DisplayName("Analysis time"), Description("How long time curves, relaxation and heat are followed, in the unit of the relaxation times; 0 = only the first instant.")]
         public double AnalysisTime { get => Model.AnalysisTime; set => Edit(m => m.AnalysisTime = value); }
 
-        [Category("Time"), DisplayName("Load duration"), Description("The loads act from time 0 for this long and are then taken off; 0 = they stay on.")]
+        [Category("Time"), DisplayName("Load duration"), Description("Loads that follow no time curve act from time 0 for this long and are then taken off; 0 = they stay on.")]
         public double LoadDuration { get => Model.LoadDuration; set => Edit(m => m.LoadDuration = value); }
 
         [Category("Material"), Description("Horizontal layers with their own material, each from its top down to the next one. The material above fills the rest.")]

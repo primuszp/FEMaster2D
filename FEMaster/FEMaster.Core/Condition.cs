@@ -24,6 +24,9 @@ namespace FEMaster.Core
     /// </summary>
     public sealed record Condition(ConditionKind Kind, int Contour, int First, int Count, double X, double Y)
     {
+        /// <summary>0 = constant (loads as long as <see cref="Model.LoadDuration"/>), i = it follows Model.Curves[i - 1].</summary>
+        public int Curve { get; init; }
+
         public bool IsPoint => Count == 0;
 
         public bool IsEmpty => X == 0 && Y == 0;
