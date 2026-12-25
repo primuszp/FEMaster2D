@@ -135,15 +135,15 @@ namespace FEMaster.Core
             var expansion = Materials.Select(m => m.Thermal.Expansion).ToArray();
             if (HasTwoWheels && Regions.Length > 0)
                 throw new InvalidOperationException("A second wheel needs level layers; outlines with their own material are rings around the first wheel only.");
-            if (HasTwoWheels && HasTemperatureEdges)
+            if (HasTwoWheels && HasHeatEdges)
             {
                 // both would break the sum of the two wheels
                 if (expansion.Any(e => e != 0))
                     throw new InvalidOperationException("Thermal expansion cannot be combined with a second wheel: set it to 0, or use one wheel.");
-                foreach (var c in Conditions.Where(c => c.Kind == ConditionKind.Temperature))
+                foreach (var c in Conditions.Where(c => c.IsHeat))
                     for (int i = 0; i < c.Count; i++)
                         if (Contours[c.Contour][(c.First + i) % Contours[c.Contour].Length].Y != Contours[c.Contour][(c.First + i + 1) % Contours[c.Contour].Length].Y)
-                            throw new InvalidOperationException("With a second wheel, only level edges can have a temperature.");
+                            throw new InvalidOperationException("With a second wheel, only level edges can have a temperature or exchange heat.");
             }
 
             // Everything that has stiffness: the elements in their order, then the infinite ones.

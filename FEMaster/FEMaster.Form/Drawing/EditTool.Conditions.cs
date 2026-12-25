@@ -59,6 +59,7 @@ namespace FEMaster.Form.Drawing
                 EditMode.Force => (ConditionKind.Force, 0, 0),
                 EditMode.Infinite => (ConditionKind.Infinite, 1, 0),
                 EditMode.Temperature => (ConditionKind.Temperature, 0, 1),
+                EditMode.Air => (ConditionKind.HeatExchange, 0, 0),
                 _ => (ConditionKind.Pressure, 0, 0)
             };
             var outlines = Outlines;
@@ -115,7 +116,7 @@ namespace FEMaster.Form.Drawing
 
         private static bool IsLoad(Condition c) => c.Kind == ConditionKind.Force || c.Kind == ConditionKind.Pressure;
 
-        private static bool HasValue(Condition c) => IsLoad(c) || c.Kind == ConditionKind.Temperature;
+        private static bool HasValue(Condition c) => IsLoad(c) || c.IsHeat;
 
         // A second click with the same support tool takes the support away.
         private bool IsPlaced(Condition support)
@@ -140,7 +141,7 @@ namespace FEMaster.Form.Drawing
             Try(() => editor.Apply(m =>
             {
                 if (HasDrawing) { m.SetCondition(c); return; }
-                if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature || c.IsMoved)
+                if (c.Kind == ConditionKind.Infinite || c.IsHeat || c.IsMoved)
                     throw new InvalidOperationException("This needs a drawn outline; this mesh was imported without one.");
                 var outline = Outlines[c.Contour];
                 if (c.Kind == ConditionKind.Support) m.SetSupport(m.NodesOn(outline, c.First, c.Count), c.X != 0, c.Y != 0);
@@ -163,6 +164,7 @@ namespace FEMaster.Form.Drawing
                 ConditionKind.Force => "Click to set the force",
                 ConditionKind.Pressure => "Click to set the pressure",
                 ConditionKind.Temperature => "Click to set the temperature",
+                ConditionKind.HeatExchange => "Click to set the air beside the edge",
                 ConditionKind.Infinite => IsPlaced(hover) ? "Click to end the ground here" : "Click to continue to infinity",
                 _ when mode == EditMode.Move => "Click to set the displacement",
                 _ when IsPlaced(hover) => "Click to remove the support",
@@ -193,7 +195,7 @@ namespace FEMaster.Form.Drawing
         private void DrawCondition(Graphics g, (double X, double Y)[][] outlines, Condition c, bool highlight)
         {
             var outline = outlines[c.Contour];
-            var color = IsLoad(c) ? Theme.Load : c.Kind == ConditionKind.Temperature ? Theme.Heat : Theme.Support;
+            var color = IsLoad(c) ? Theme.Load : c.IsHeat ? Theme.Heat : Theme.Support;
             var stations = c.IsPoint
                 ? new List<(PointF P, PointF Out)> { (ToSymbols(outline[c.First]), OutwardAt(outlines, outline[c.First], c)) }
                 : Stations(outlines, c);
@@ -229,6 +231,10 @@ namespace FEMaster.Form.Drawing
 
                 case ConditionKind.Temperature when c != hover:
                     Label($"T = {c.X:G4}{Curve()}", 14, 0.25);
+                    break;
+
+                case ConditionKind.HeatExchange when !c.IsEmpty:
+                    Label(Names.AirOf(c, editor.Model), 14, 0.25);
                     break;
 
                 case ConditionKind.Force when !c.IsEmpty:

@@ -29,6 +29,7 @@ namespace FEMaster.Form
         private Label timeLabel;
         private Chart history, sectionChart;
         private Panel sectionBar;
+        private CheckBox severalTimes;
         private ToolStripItem undoItem, redoItem, meshItem, undoButton, redoButton, meshButton, runButton;
         private string fileName;
         private bool isAnalysing;
@@ -142,8 +143,15 @@ namespace FEMaster.Form
             Button save = Theme.Button("Save CSV...", DialogResult.None), close = Theme.Button("Close", DialogResult.None);
             save.Click += (s, e) => SaveSection();
             close.Click += (s, e) => editTool.SetSection(null);
+            severalTimes = new CheckBox { Text = "Several times", AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(3, 8, 3, 3) };
+            severalTimes.CheckedChanged += (s, e) =>
+            {
+                sectionBar.Height = LogicalToDeviceUnits(severalTimes.Checked ? 280 : 170);
+                UpdateSection();
+            };
             buttons.Controls.Add(save);
             buttons.Controls.Add(close);
+            buttons.Controls.Add(severalTimes);
             sectionBar = new Panel { Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(170), BackColor = Theme.Bar, Visible = false };
             sectionBar.Controls.Add(sectionChart);
             sectionBar.Controls.Add(buttons);
@@ -160,9 +168,32 @@ namespace FEMaster.Form
             var type = meshEntity.ShowResult;
             var runs = CutModel();
             string title = runs.Count == 0 ? "The line does not cross the body" : type == ResultType.None ? "Pick a result to see it along the line A - B" : $"{Names.Of(type, model)} along A - B";
-            var values = type == ResultType.None ? null : model.GetCornerValues(type, out _, out _);
-            sectionChart.Display(title, values == null ? Array.Empty<(double, double)>()
-                : runs.SelectMany(r => r.Select(p => (p.Distance, p.Of(values))).Append((r[^1].Distance, double.NaN))).ToArray());
+            severalTimes.Visible = model.TimeSteps.Length > 1;
+            if (type == ResultType.None || runs.Count == 0)
+            {
+                sectionChart.Display(title, Array.Empty<(double, double)>());
+                return;
+            }
+            var others = new List<(string, IReadOnlyList<(double, double)>)>();
+            if (severalTimes.Visible && severalTimes.Checked)
+            {
+                const int count = 8;
+                int shown = model.CurrentStep;
+                double end = model.TimeSteps[^1].Time;
+                foreach (int step in Enumerable.Range(0, count).Select(k => Enumerable.Range(0, model.TimeSteps.Length).MinBy(i => Math.Abs(model.TimeSteps[i].Time - k * end / count))).Distinct())
+                {
+                    model.ShowTimeStep(step);
+                    others.Add((Names.Time(model.TimeSteps[step].Time, model), Line()));
+                }
+                model.ShowTimeStep(shown);
+            }
+            sectionChart.Display(title, Line(), others: others);
+
+            (double, double)[] Line()
+            {
+                var values = model.GetCornerValues(type, out _, out _);
+                return runs.SelectMany(r => r.Select(p => (p.Distance, p.Of(values))).Append((r[^1].Distance, double.NaN))).ToArray();
+            }
         }
 
         private void SaveSection() => SaveTable("section", w => CsvExport.Section(w, model, CutModel(), CultureInfo.CurrentCulture));
@@ -185,7 +216,7 @@ namespace FEMaster.Form
             timeSlider.Maximum = model.TimeSteps.Length - 1;
             timeSlider.Value = model.CurrentStep;
             var step = model.TimeSteps[model.CurrentStep];
-            timeLabel.Text = $"t = {step.Time:G4}   {(step.IsLoaded ? "loaded" : "unloaded")}   largest displacement {step.LargestDisplacement:G4}";
+            timeLabel.Text = $"t = {Names.Time(step.Time, model)}   {(step.IsLoaded ? "loaded" : "unloaded")}   largest displacement {step.LargestDisplacement:G4}";
             history.Mark(step.Time);
         }
 
@@ -285,7 +316,8 @@ namespace FEMaster.Form
                 ModeButton(EditMode.FixX, "Fix X", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.FixY, "Fix Y", "Roller: fix one direction only." + onEdge + " A second click removes it."),
                 ModeButton(EditMode.Move, "Move", "Support that moves the body by a given distance." + onEdge + " Leave a direction empty to keep it free."),
-                ModeButton(EditMode.Temperature, "Temp.", "Temperature of an edge. Heat does not pass through edges without one. Point at the edge and click. Remove it with Del in the list."),
+                ModeButton(EditMode.Temperature, "Temp.", "Temperature of an edge. Heat does not pass through edges without a temperature or air. Point at the edge and click. Remove it with Del in the list."),
+                ModeButton(EditMode.Air, "Air", "Air, sun or a liquid beside an edge, which warms or cools it. Point at the edge and click. Remove it with Del in the list."),
                 ModeButton(EditMode.Infinite, "Infinite", "The ground continues to infinity beyond the edge, instead of a support. Point at an edge opposite the load and click. A second click removes it."),
                 ModeButton(EditMode.Force, "Force", "Total force, spread evenly over an edge, or on a corner." + onEdge),
                 ModeButton(EditMode.Pressure, "Pressure", "Pressure at right angles to an edge. Point at the edge and click.")
@@ -357,7 +389,7 @@ namespace FEMaster.Form
         private void PickTool(EditMode mode)
         {
             var nodes = editTool.Selection;
-            if (nodes.Count == 0 || mode < EditMode.Fixed || mode is EditMode.Move or EditMode.Pressure or EditMode.Infinite or EditMode.Temperature)
+            if (nodes.Count == 0 || mode < EditMode.Fixed || mode is EditMode.Move or EditMode.Pressure or EditMode.Infinite or EditMode.Temperature or EditMode.Air)
             {
                 SetMode(mode);
                 return;
@@ -407,6 +439,8 @@ namespace FEMaster.Form
             var (x, y) = Names.Axes(model);
             if (c.Kind == ConditionKind.Temperature)
                 return Ask("Temperature", ("Temperature of the edge", c.X)) is { } t ? c with { X = t.Values[0], Y = 1, Curve = t.Curve } : null;
+            if (c.Kind == ConditionKind.HeatExchange)
+                return Ask("Air beside the edge", ("Temperature of the air", c.X), ("Heat per area, time and degree", c.Y)) is { } air ? c with { X = air.Values[0], Y = air.Values[1], Curve = air.Curve } : null;
             if (c.Kind == ConditionKind.Support)
             {
                 if (Ask("Displacement (empty = free)", ("u" + x, c.X != 0 ? c.MoveX : double.NaN), ("u" + y, c.Y != 0 ? c.MoveY : double.NaN)) is not { } move) return null;
@@ -421,8 +455,26 @@ namespace FEMaster.Form
             (double[] Values, int Curve)? Ask(string title, params (string, double)[] fields)
             {
                 if (onNodes && c.Kind != ConditionKind.Support) return ValueDialog.Ask(this, title, fields) is { } values ? (values, 0) : null;
-                return ValueDialog.AskWithCurve(this, title, model.Curves.Select(k => k.Name).ToArray(), c.Curve, () => EditCurves(true), c.Kind == ConditionKind.Support, fields);
+                return ValueDialog.AskWithCurve(this, title, model.Curves.Select(k => k.Name).ToArray(), c.Curve, () => EditCurves(true), c.Kind == ConditionKind.Support,
+                    c.Kind == ConditionKind.HeatExchange ? AskWeather : null, fields);
             }
+        }
+
+        private WeatherDialog weather; // keeps its entries
+
+        // Adds the curve of a day to the model; the curve holds whole temperatures, so the air itself is 0.
+        private (double[], string[])? AskWeather()
+        {
+            weather ??= new WeatherDialog();
+            if (weather.ShowDialog(this) != DialogResult.OK) return null;
+            var curve = weather.Curve;
+            for (int i = 2; model.Curves.Any(c => c.Name == curve.Name); i++) curve = curve with { Name = $"{weather.Curve.Name} {i}" };
+            bool isAdded = editTool.Try(() => editor.Apply(m =>
+            {
+                m.Curves = m.Curves.Append(curve).ToArray();
+                if (weather.FollowsOneRound) (m.AnalysisTime, m.IsWarmedUp) = (curve.Period, true);
+            }));
+            return isAdded ? (new[] { 0, weather.Exchange }, model.Curves.Select(c => c.Name).ToArray()) : null;
         }
 
         private Condition SelectedCondition

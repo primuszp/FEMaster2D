@@ -43,6 +43,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Time curves: every load and edge temperature can follow its own curve, once or repeated, in every problem type
   - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
     material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
+  - A day of weather: air, sun, sky and wind warm any edge, hour by hour, and the heat is followed into the body
   - A year of climate and traffic on a pavement: temperature by month and hour, wheels by month and time of day, and the fatigue and rut they add up to
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
@@ -261,6 +262,30 @@ With a *Heat capacity* of 0 the temperature is steady from the start. Otherwise 
 without a time curve act from the start as well. Only the ratio of conductivity to heat capacity per volume counts for the speed, for example in mm2/s.
 A second wheel allows temperatures on level edges only, and no expansion.
 
+**Air and weather:** the **Air** tool puts air or a liquid beside an edge instead of a fixed temperature. The edge then takes up `h * (air - surface)` per area and time, so the surface finds its own
+temperature. This works for any body in every problem type: a cooling fin, a pipe wall, a pavement. A time curve adds its degrees to the temperature of the air.
+
+*Changes with time > Weather of a day...* makes such a curve from the coldest and warmest air, sunrise, sunset, sunshine, wind and the colder sky. Measured weather can be pasted or read as rows of hour, air and
+sunshine, also over several days. Sun and sky are put into one temperature: `air + (absorbed * sun - hr * colder sky) / h`, with `h = hc + hr`, `hc = 5.7 + 3.8 * wind` (McAdams, for wind up to 5 m/s) and `hr`
+for the radiation around the mean temperature of the surface. A clear sky is about 14 degrees colder than air of 25 degrees, and 24 degrees colder than air of 0 (Swinbank, `0.0552 * T^1.5` in kelvin).
+
+With *Warmed up* in the panel the curves have repeated for a long time before the start, so one day of analysis is enough, and it ends as it began. The clock is shown beside the time.
+Draw a line with **Section** from the surface down and tick *Several times* to see a result in the depth at 8 moments of the day.
+
+*File > Examples > sunny-day* is a pavement on a hot day (air 17 to 33 degrees, sunshine up to 900 W/m2) with a wheel every three hours:
+
+| Depth | Warmest | at | Coldest |
+|---|---|---|---|
+| surface | 56 | 14:20 | 21 |
+| 50 mm | 50 | 15:50 | 26 |
+| 100 mm | 46 | 17:10 | 29 |
+| 200 mm | 42 | 19:40 | 33 |
+
+The same wheel strains the bottom of the asphalt by 131 microstrain at 7 h and by 199 between 16 and 19 h, hours after the warmest air. These temperatures are within 1 degree of a separate calculation
+that radiates with the fourth power of the temperature. Rain, evaporation, shade and snow are left out, wind and `h` are the same all day, and the weather of the example is assumed.
+
+![A sunny day in the depth of a pavement](assets/sunny-day.png)
+
 **Time curves:** open **Curves** in the toolbar, or choose *New curve...* under *Changes with time* when you enter a load or temperature.
 A curve is a table of times and factors with straight lines between them; two rows with the same time make a jump, and *Repeats after* starts it again.
 A load is multiplied by the factor. A temperature is `start + (given - start) * factor`, so a sine curve swings around the temperature at the start.
@@ -350,7 +375,7 @@ The right mouse button pans, the wheel zooms, Esc returns to selection and Del d
 Outlines with their supports and loads are kept in `%!contour`, `%!condition` and `%!mesh` comment lines, layers in `%!layer`,
 outlines with their own material in `%!region` (outline number from 0, E, nu, element size),
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
-thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` and densities in `%!density` (also),
+thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, `%!warmedup` for a start after many rounds of the curves, bonds in `%!bond` and densities in `%!density` (also),
 friction at borders in `%!friction` and gaps in `%!gap` (also),
 strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle, viscosity), gravity and rotation in `%!body`,
 climate and traffic in `%!year` (hottest hour, speed, growth, temperature of the fatigue law, k3, b, rut depth, parts of the day, 4 values for each month, shares of the parts),

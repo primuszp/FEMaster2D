@@ -163,6 +163,9 @@ namespace FEMaster.Form
         [Category(Groups.Temperature), DisplayName("At the start"), Description("Temperature of the whole body at the start, when it has no thermal stress. Without a temperature on an edge it stays like this.")]
         public double InitialTemperature { get => Model.InitialTemperature; set => Edit(m => m.InitialTemperature = value); }
 
+        [Category(Groups.Temperature), DisplayName("Warmed up"), Description("Yes: the curves of the temperatures have repeated for a long time before the start, so that a day begins as it ends. No: the body begins with the temperature at the start. That one stays the temperature without thermal stress.")]
+        public bool IsWarmedUp { get => Model.IsWarmedUp; set => Edit(m => m.IsWarmedUp = value); }
+
         [Category(Groups.Time), DisplayName("Analysis time"), Description("How long time curves, relaxation and heat are followed, in the unit of the relaxation times; 0 = only the first instant.")]
         public double AnalysisTime { get => Model.AnalysisTime; set => Edit(m => m.AnalysisTime = value); }
 

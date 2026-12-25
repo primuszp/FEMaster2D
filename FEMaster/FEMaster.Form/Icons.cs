@@ -90,6 +90,15 @@ namespace FEMaster.Form
                             g.FillEllipse(warm, 12, 10, 8, 8);
                         }
                         break;
+                    case EditMode.Air:
+                        g.FillRectangle(fill, 4, 20, 24, 8);
+                        using (var warm = new Pen(Theme.Heat, 2.2f))
+                        {
+                            g.DrawLine(warm, 4, 20, 28, 20);
+                            g.DrawEllipse(warm, 13, 4, 6, 6);
+                            foreach (int x in new[] { 7, 16, 25 }) g.DrawBezier(warm, x, 18, x - 3, 16, x + 3, 15, x, 13);
+                        }
+                        break;
                     case EditMode.Infinite:
                         g.FillRectangle(fill, 4, 4, 24, 9);
                         foreach (int x in new[] { 6, 16, 26 }) Glyphs.Arrow(g, new PointF(x, 14), down, 14, Theme.Support);

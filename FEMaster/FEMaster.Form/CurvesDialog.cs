@@ -93,7 +93,7 @@ namespace FEMaster.Form
             var help = new Label
             {
                 AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(3, 8, 3, 0),
-                Text = "A load is multiplied by the factor. For a temperature, 0 is the one at the start and 1 the given one.\n"
+                Text = "A load is multiplied by the factor. For a temperature, 0 is the one at the start and 1 the given one; for the air beside an edge, the curve adds degrees.\n"
                     + "Two rows with the same time make a jump. Rows can be pasted from a spreadsheet, or read from a file with a time and a factor in each row."
             };
             all.Controls.Add(help, 0, 1);

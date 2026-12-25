@@ -15,7 +15,10 @@ namespace FEMaster.Core
         Infinite,
 
         /// <summary>X is the temperature of the edge; Y is 1, because 0 degrees is a value too.</summary>
-        Temperature
+        Temperature,
+
+        /// <summary>Air or a liquid beside the edge: X is its temperature, to which a curve adds degrees, and Y the heat that passes per area, time and degree.</summary>
+        HeatExchange
     }
 
     /// <summary>
@@ -32,6 +35,9 @@ namespace FEMaster.Core
 
         public double MoveY { get; init; }
 
+        /// <summary>It acts on the temperature, not on the forces.</summary>
+        public bool IsHeat => Kind is ConditionKind.Temperature or ConditionKind.HeatExchange;
+
         public bool IsMoved => MoveX != 0 || MoveY != 0;
 
         public bool IsPoint => Count == 0;
@@ -41,7 +47,8 @@ namespace FEMaster.Core
         public bool Replaces(Condition other)
             => (Holds(Kind), Contour, First, Count) == (Holds(other.Kind), other.Contour, other.First, other.Count);
 
-        // An edge is either supported or infinite, not both.
-        private static ConditionKind Holds(ConditionKind kind) => kind == ConditionKind.Infinite ? ConditionKind.Support : kind;
+        // An edge is either supported or infinite, not both, and has a temperature of its own or takes it from the air.
+        private static ConditionKind Holds(ConditionKind kind)
+            => kind == ConditionKind.Infinite ? ConditionKind.Support : kind == ConditionKind.HeatExchange ? ConditionKind.Temperature : kind;
     }
 }

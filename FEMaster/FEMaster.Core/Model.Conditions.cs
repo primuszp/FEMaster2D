@@ -152,7 +152,7 @@ namespace FEMaster.Core
             foreach (var c in Conditions.OrderBy(c => c.IsPoint))
             {
                 var outline = Contours[c.Contour];
-                if (c.Kind is ConditionKind.Infinite or ConditionKind.Temperature) continue;
+                if (c.Kind == ConditionKind.Infinite || c.IsHeat) continue;
                 if (c.Kind == ConditionKind.Support)
                 {
                     var nodes = c.IsPoint ? NodesOn(outline, c.First, 0, boundary).SelectMany(mesh.AllOf)
@@ -245,7 +245,7 @@ namespace FEMaster.Core
             };
             if (c.Curve > curves) throw new InvalidDataException("A load refers to a time curve that does not exist.");
             if (c.Contour >= contours.Count || c.First >= contours[c.Contour].Length || c.Count > contours[c.Contour].Length
-                || !Enum.IsDefined(c.Kind) || (c.IsPoint && c.Kind is ConditionKind.Pressure or ConditionKind.Infinite or ConditionKind.Temperature))
+                || !Enum.IsDefined(c.Kind) || (c.IsPoint && (c.IsHeat || c.Kind is ConditionKind.Pressure or ConditionKind.Infinite)))
                 throw new InvalidDataException("A support or load refers to an outline that does not exist.");
             return c;
         }

@@ -74,7 +74,7 @@ namespace FEMaster.Core
             if (m.Contours.Length != 1 || m.Contours[0].Length != 5 || m.Regions.Length > 0 || m.LoadsNo + m.SupportsNo > 0) return null;
             var (size, radius) = (m.Contours[0][1].X, m.Contours[0][LoadedEdge].X);
             if (!m.Contours[0].SequenceEqual(Outline(size, radius)) || !(radius > 0 && radius < size) || m.Layers.Any(l => l.Top >= 0 || l.Top <= -size)) return null;
-            var mechanical = m.Conditions.Where(c => c.Kind != ConditionKind.Temperature && c != Middle).ToArray(); // the middle may be missing after a change of the problem type
+            var mechanical = m.Conditions.Where(c => !c.IsHeat && c != Middle).ToArray(); // the middle may be missing after a change of the problem type
             var pressure = mechanical.FirstOrDefault(c => c.Kind == ConditionKind.Pressure);
             if (mechanical.Length != 3 || pressure is not { Contour: 0, First: LoadedEdge, Count: 1 } || !new[] { 0, 1 }.All(i => mechanical.Any(c => c.Kind == ConditionKind.Infinite && c.First == i && c.Count == 1))) return null;
 
