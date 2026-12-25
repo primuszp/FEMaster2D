@@ -260,6 +260,7 @@ namespace FEMaster.Form
             menuStrip.Items.Insert(1, edit);
 
             analyseMenu.DropDownItems.Add(new ToolStripMenuItem("&Climate and Traffic of a Year...", null, (s, e) => EditYear()) { ToolTipText = "What temperature and traffic do to a pavement, added up over the months and the time of day" });
+            analyseMenu.DropDownItems.Add(new ToolStripMenuItem("&Vehicles...", null, (s, e) => EditVehicles()) { ToolTipText = "What trucks do to a pavement with all their axles, one after the other, and which of them does the damage" });
             analyseMenu.DropDownItems.Insert(0, meshItem = Command("&Generate Mesh", (s, e) => GenerateMesh(), Keys.Control | Keys.G));
 
             showMenu.DropDownItems.Insert(0, Command("&Zoom to Fit", (s, e) => FitToView(), Keys.Control | Keys.D0));
@@ -410,6 +411,17 @@ namespace FEMaster.Form
             }
             using (var dialog = new YearDialog(model, SaveTable))
                 if (dialog.ShowDialog(this) == DialogResult.OK) editTool.Try(() => editor.Apply(m => m.Year = dialog.Year, keepResults: true));
+        }
+
+        private void EditVehicles()
+        {
+            if (Pavement.Of(model)?.Type != ProblemTypes.Axisymmetric || model.Layers.Length == 0)
+            {
+                MessageBox.Show(this, "This needs an axisymmetric pavement with at least one layer on the ground: File > Pavement..., or File > Examples > pavement-year.", "Vehicles", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var dialog = new VehiclesDialog(model, SaveTable))
+                if (dialog.ShowDialog(this) == DialogResult.OK) editTool.Try(() => editor.Apply(m => m.Traffic = dialog.Traffic, keepResults: true));
         }
 
         private void FitMaterial()

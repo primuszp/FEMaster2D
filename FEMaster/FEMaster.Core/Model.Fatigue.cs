@@ -25,6 +25,9 @@ namespace FEMaster.Core
         /// <summary>Climate and traffic of a year; null if not given.</summary>
         public PavementYear Year { get; set; }
 
+        /// <summary>Vehicles that pass on a pavement; null if not given.</summary>
+        public VehicleTraffic Traffic { get; set; }
+
         /// <summary>Largest horizontal tension at the bottom of the asphalt layers; null without results or layers.</summary>
         public (double Strain, double X)? AsphaltStrain
             => LargestAt(Layers.Take(AsphaltLayers).Select(l => (double?)l.Top).ToArray(), (ResultType.EpsilonX, 1), (ResultType.EpsilonZ, 1));

@@ -124,7 +124,7 @@ namespace FEMaster.Core
         }
 
         // Its index among the materials, and that of the layer below it.
-        private static int LowestAsphalt(Model m) => Math.Clamp(m.AsphaltLayers, 1, m.Layers.Length) - 1;
+        internal static int LowestAsphalt(Model m) => Math.Clamp(m.AsphaltLayers, 1, m.Layers.Length) - 1;
 
         private static int MonthOf(int hour) => hour * 12 / Hours;
 
@@ -138,7 +138,7 @@ namespace FEMaster.Core
             return a.Temperature + share * (b.Temperature - a.Temperature) + (a.Swing + share * (b.Swing - a.Swing)) * Math.Cos(2 * Math.PI * (hour - HottestHour) / Day);
         }
 
-        private static double At(double[] depths, double[] profile, double depth)
+        internal static double At(double[] depths, double[] profile, double depth)
         {
             int i = Array.FindIndex(depths, d => d >= depth);
             if (i <= 0) return i == 0 ? profile[0] : profile[^1];
@@ -203,6 +203,13 @@ namespace FEMaster.Core
             return (depths.ToArray(), result);
         }
 
+        // How many times more repetitions asphalt can take at a temperature than at the one of its fatigue law, for the same strain.
+        internal static double Softening(Material asphalt, double temperature, double lawTemperature, double exponent, double frequency)
+        {
+            double Stiffness(double at) => MaterialFit.Modulus(asphalt, at, frequency).Size;
+            return exponent == 0 ? 1 : Math.Pow(Stiffness(temperature) / Stiffness(lawTemperature), -exponent);
+        }
+
         private PavementState Pass(Model model, double duration, double asphalt, double[] depths, double[] profile, int month, int part, double wheels, double ground)
         {
             var m = model.Snapshot();
@@ -238,8 +245,7 @@ namespace FEMaster.Core
 
             // the asphalt that cracks first is at the bottom
             var lowest = m.Materials[LowestAsphalt(m)];
-            double Stiffness(double temperature) => MaterialFit.Modulus(lowest, temperature, 1 / duration).Size;
-            double softer = FatigueStiffness == 0 ? 1 : Math.Pow(Stiffness(At(depths, profile, asphalt)) / Stiffness(FatigueTemperature), -FatigueStiffness);
+            double softer = Softening(lowest, At(depths, profile, asphalt), FatigueTemperature, FatigueStiffness, 1 / duration);
             return new PavementState(month, part, profile[0], At(depths, profile, asphalt / 2), wheels, tension, compression,
                 m.AsphaltFatigue.IsSet ? wheels / (m.AsphaltFatigue.Repetitions(tension) * softer) : double.NaN,
                 m.SubgradeFatigue.IsSet ? wheels / m.SubgradeFatigue.Repetitions(compression) : double.NaN, settlement);

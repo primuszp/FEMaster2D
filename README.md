@@ -45,6 +45,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
     material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
   - A day of weather: air, sun, sky and wind warm any edge, hour by hour, and the heat is followed into the body
   - A year of climate and traffic on a pavement: temperature by month and hour, wheels by month and time of day, and the fatigue and rut they add up to
+  - Vehicles on a pavement: all axles of a truck roll by, one after the other, and the damage of each kind of vehicle is told
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 
@@ -354,6 +355,23 @@ All times are in seconds. Please keep in mind:
 
 ![Fatigue of the asphalt over the months](assets/pavement-year.png)
 
+**Vehicles:** *Analyse > Vehicles...* lets whole trucks roll over an axisymmetric pavement (*File > Examples > pavement-year* is a good start). Each vehicle has a number per day, a speed and any number of axles:
+the place behind the front, the load on one side, and the distance between twin wheels (0 = one wheel). *Run* takes some seconds and shows
+- the strain at the bottom of the asphalt, across and along the road, and at the top of the ground, while the chosen vehicle rolls by
+- which vehicles do the damage, in % of all, and how many wheels like the load of the model do as much to the asphalt as one pass
+- the life if every day has this temperature and traffic. The layers all have the temperature that you give; if the model shows temperatures, such as an hour of *sunny-day*, the vehicles can roll at those
+
+How it works: for each size of wheel the pavement is computed once under a load that is put on and stays, and a rolling wheel is the sum of such loads along its way. This holds for elastic and viscoelastic layers, so
+yielding is left out, and layers that can open or slip with friction are refused. Axles that are close together are added up before the damage is counted: along the road they ease each other, across it they make it worse.
+Each peak counts with the fall before or after it (rainflow), then Miner's sum is taken at the place where all vehicles together do the most: under the middle of the track, or under one wheel of a pair.
+Please keep in mind:
+- every wheel has the pressure of the model, so a heavier one is felt over a larger circle; all vehicles drive in the same track
+- the other side of the axle is left out, and so are rolling friction and braking. The rut that vehicles leave is not part of this
+- the vehicles that are there at first are assumed, with lengths in mm and forces in N
+- the strain at the bottom of the asphalt changes by about 2 % with the elements, so the damage changes by about 10 %
+
+![A semitrailer rolls over a pavement](assets/vehicles.png)
+
 **Fine mesh at the load only:** with *Size growth* in the panel on the right, for example 0.1, the element sizes are those at the loads on the outlines,
 and elements further away are larger. This works in every kind of problem.
 
@@ -379,6 +397,7 @@ thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, `%!w
 friction at borders in `%!friction` and gaps in `%!gap` (also),
 strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle, viscosity), gravity and rotation in `%!body`,
 climate and traffic in `%!year` (hottest hour, speed, growth, temperature of the fatigue law, k3, b, rut depth, parts of the day, 4 values for each month, shares of the parts),
+vehicles in `%!vehicles` (temperature of the fatigue law, k3) and then `%!vehicle` for each (number per day, speed, 3 values for each axle, then `name`),
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 
