@@ -1,7 +1,7 @@
 # FEMaster 2D
 
 [![Tests](https://github.com/primuszp/FEMaster2D/actions/workflows/tests.yml/badge.svg)](https://github.com/primuszp/FEMaster2D/actions/workflows/tests.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A finite element program for two-dimensional problems: draw a body, load it, mesh it, solve it and look at the results in one window.
 It solves plane stress, plane strain and axisymmetric models, with materials that are elastic, creep or yield, with heat and with contact.
@@ -112,8 +112,12 @@ FEMaster2D/
 
 FEMaster 2D grew out of **btFEM**, a Visual Basic program described in the article
 [Finite Element Analysis in VB.NET](https://www.codeproject.com/Articles/1207954/Finite-Element-Analysis-in-VB-Net) on CodeProject.
-The article and its source code are kept in [`docs`](docs/ORIGINAL_SOURCE.md); their licence is that of the original.
+The article and its source code are kept in [`docs`](docs/ORIGINAL_SOURCE.md).
+
+## License
+
+[MIT](LICENSE). What comes from btFEM stays under the Code Project Open License, see [NOTICE.md](NOTICE.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. The project is meant for education and research and comes without any warranty.
+Issues and pull requests are welcome. The project is meant for education and research.

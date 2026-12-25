@@ -15,4 +15,8 @@
     <ProjectReference Include="..\FEMaster.Core\FEMaster.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\LICENSE;..\..\NOTICE.md" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
 </Project>
