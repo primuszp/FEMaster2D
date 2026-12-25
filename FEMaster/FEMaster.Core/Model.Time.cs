@@ -40,6 +40,9 @@ namespace FEMaster.Core
             public double Factor(TimeCurve curve) => curve.At(Time, Step == 0);
         }
 
+        // A quarter of the usual steps, for many short runs of which only the largest strains and the end count (within about 2 %).
+        internal bool HasFewSteps { get; set; }
+
         // Steps end at every corner of the curves. They are short after a sudden change, and then longer and longer.
         private List<Moment> Moments(PronyTerm[][] relaxation, Thermal[] thermal, IEnumerable<int> loadCurves)
         {
@@ -54,13 +57,13 @@ namespace FEMaster.Core
 
             // nothing gets warmer than the start and the edges
             double warmest = heated.SelectMany(c => (c.Curve > 0 ? Curves[c.Curve - 1] : Always).Points
-                .Select(p => InitialTemperature + (c.X - InitialTemperature) * p.Factor)).Append(InitialTemperature).Max();
+                .Select(p => InitialTemperature + (c.X - InitialTemperature) * p.Factor)).Append(InitialTemperature).Concat(GivenTemperatures ?? Array.Empty<double>()).Max();
             double fastest = relaxation.SelectMany((terms, m) => terms.Select(t => t.Time * thermal[m].Shift(warmest)))
                 .Concat(Materials.Where(m => m.Plasticity.Viscosity > 0).Select(m => m.Plasticity.Viscosity / m.YoungModulus * m.Thermal.Shift(warmest)))
                 .DefaultIfEmpty(IsHeatingUp ? 0 : double.PositiveInfinity).Min();
 
-            const int equal = 5; // steps before the length doubles
-            double divisions = Math.Clamp(100.0 / corners.Count, 5, 20), before = double.PositiveInfinity;
+            int equal = HasFewSteps ? 1 : 5; // steps before the length doubles
+            double divisions = HasFewSteps ? 1 : Math.Clamp(100.0 / corners.Count, 5, 20), before = double.PositiveInfinity;
             for (int i = 1; i < corners.Count; i++)
             {
                 double start = corners[i - 1], length = corners[i] - start, longest = length / divisions;

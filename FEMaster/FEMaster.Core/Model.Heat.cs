@@ -16,6 +16,9 @@ namespace FEMaster.Core
         /// <summary>Temperature per node.</summary>
         public double[] Temperatures { get; private set; }
 
+        // Temperature per node that stays as it is during the analysis, instead of the one from the edges.
+        internal double[] GivenTemperatures { get; set; }
+
         private bool HasTemperatureEdges => Conditions.Any(c => c.Kind == ConditionKind.Temperature);
 
         private bool IsHeatingUp => HasTemperatureEdges && Materials.Any(m => m.Thermal.Capacity > 0);
@@ -27,7 +30,8 @@ namespace FEMaster.Core
             Array.Fill(temperature, InitialTemperature);
             var results = new double[steps.Count][];
             Array.Fill(results, temperature);
-            if (!HasTemperatureEdges) return results;
+            if (GivenTemperatures != null) Array.Fill(results, GivenTemperatures);
+            if (GivenTemperatures != null || !HasTemperatureEdges) return results;
 
             var thermal = Materials.Select(m => m.Thermal).ToArray();
             if (Enumerable.Range(0, ElementsNo).Any(i => !(thermal[MaterialOf(i)].Conductivity > 0)))

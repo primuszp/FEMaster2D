@@ -155,6 +155,12 @@ namespace FEMaster.Core
                     model.AsphaltFatigue = new FatigueLaw(Number(parts[1]), Number(parts[2]));
                     model.SubgradeFatigue = new FatigueLaw(Number(parts[3]), Number(parts[4]));
                 }
+                else if (parts[0] == "year" && parts.Length > 57 && parts.Length == 57 + Count(parts[8]))
+                {
+                    var values = parts.Skip(9).Select(Number).ToArray();
+                    double Of(int i) => Number(parts[i]);
+                    model.Year = new PavementYear(values.Take(48).Chunk(4).Select(m => new PavementMonth(m[0], m[1], m[2], m[3])).ToArray(), values.Skip(48).ToArray(), Of(1), Of(2), Of(3), Of(4), Of(5), Of(6), Of(7));
+                }
                 else if (parts[0] == "curve" && Array.IndexOf(parts, "name") is >= 4 and var name && name % 2 == 0)
                 {
                     curves.Add(new TimeCurve(string.Join(" ", parts.Skip(name + 1)), Number(parts[1]), Enumerable.Range(1, name / 2 - 1)
@@ -220,6 +226,9 @@ namespace FEMaster.Core
             if (QuadraticElements) writer.WriteLine(Directive + "quadratic");
             if (AsphaltFatigue != default || SubgradeFatigue != default)
                 Line($"{Directive}fatigue {AsphaltFatigue.K1:R} {AsphaltFatigue.K2:R} {SubgradeFatigue.K1:R} {SubgradeFatigue.K2:R}");
+            if (Year is { } year)
+                writer.WriteLine($"{Directive}year " + string.Join(" ", new[] { year.HottestHour, year.Speed, year.Growth, year.FatigueTemperature, year.FatigueStiffness, year.RutExponent, year.RutLimit, year.Traffic.Length }
+                    .Concat(year.Months.SelectMany(m => new[] { m.Temperature, m.Swing, m.Wheels, m.Ground })).Concat(year.Traffic).Select(v => v.ToString("R", CultureInfo.InvariantCulture))));
             if (WheelSpacing != 0) Line($"{Directive}wheels {WheelSpacing:R}");
             foreach (var l in Layers)
                 Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");

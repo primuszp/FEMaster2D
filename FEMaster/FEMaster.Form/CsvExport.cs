@@ -51,6 +51,15 @@ namespace FEMaster.Form
                 Row(writer, culture, columns.Select(c => (object)c[s].Value).Prepend(columns[0][s].Time));
         }
 
+        /// <summary>What the wheels do in each part of the day of each month.</summary>
+        public static void Year(TextWriter writer, PavementYear year, PavementYearResult result, CultureInfo culture)
+        {
+            Row(writer, culture, new object[] { "Month", "From hour", "To hour", "Surface temperature", "Asphalt temperature", "Wheels", "Asphalt strain", "Subgrade strain", "Asphalt damage", "Subgrade damage", "Settlement by the first wheel" });
+            int hours = 24 / year.Traffic.Length;
+            foreach (var s in result.States)
+                Row(writer, culture, new object[] { s.Month + 1, s.Part * hours, (s.Part + 1) * hours, s.Surface, s.Asphalt, s.Wheels, s.AsphaltStrain, s.SubgradeStrain, s.AsphaltDamage, s.SubgradeDamage, s.Settlement });
+        }
+
         private static IEnumerable<object> Headers(Model m) => Types(m).Select(t => Names.Of(t, m));
 
         private static double[][] Values(Model m) => Types(m).Select(t => m.GetCornerValues(t, out _, out _)).ToArray();

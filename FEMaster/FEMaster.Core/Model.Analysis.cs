@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 
 namespace FEMaster.Core
 {
@@ -381,11 +382,11 @@ namespace FEMaster.Core
         }
 
         // Keeps the order, and the original exception instead of a wrapped one.
-        private static List<TResult> InParallel<T, TResult>(IEnumerable<T> items, Func<T, TResult> run)
+        internal static List<TResult> InParallel<T, TResult>(IEnumerable<T> items, Func<T, TResult> run, CancellationToken cancel = default)
         {
             try
             {
-                return items.AsParallel().AsOrdered().Select(run).ToList();
+                return items.AsParallel().AsOrdered().WithCancellation(cancel).Select(run).ToList();
             }
             catch (AggregateException e)
             {
