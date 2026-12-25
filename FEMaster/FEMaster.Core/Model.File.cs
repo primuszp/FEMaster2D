@@ -162,6 +162,12 @@ namespace FEMaster.Core
                     double Of(int i) => Number(parts[i]);
                     model.Year = new PavementYear(values.Take(48).Chunk(4).Select(m => new PavementMonth(m[0], m[1], m[2], m[3])).ToArray(), values.Skip(48).ToArray(), Of(1), Of(2), Of(3), Of(4), Of(5), Of(6), Of(7));
                 }
+                else if (parts.Length == 3 && parts[0] == "vehicles") model.Traffic = new VehicleTraffic(Array.Empty<Vehicle>(), Number(parts[1]), Number(parts[2]));
+                else if (parts[0] == "vehicle" && model.Traffic != null && Array.IndexOf(parts, "name") is >= 6 and var end && end % 3 == 0)
+                {
+                    var axles = parts.Take(end).Skip(3).Select(Number).Chunk(3).Select(a => new Axle(a[0], a[1], a[2])).ToArray();
+                    model.Traffic = model.Traffic with { Vehicles = model.Traffic.Vehicles.Append(new Vehicle(string.Join(" ", parts.Skip(end + 1)), Number(parts[1]), Number(parts[2]), axles)).ToArray() };
+                }
                 else if (parts[0] == "curve" && Array.IndexOf(parts, "name") is >= 4 and var name && name % 2 == 0)
                 {
                     curves.Add(new TimeCurve(string.Join(" ", parts.Skip(name + 1)), Number(parts[1]), Enumerable.Range(1, name / 2 - 1)
@@ -230,6 +236,13 @@ namespace FEMaster.Core
             if (Year is { } year)
                 writer.WriteLine($"{Directive}year " + string.Join(" ", new[] { year.HottestHour, year.Speed, year.Growth, year.FatigueTemperature, year.FatigueStiffness, year.RutExponent, year.RutLimit, year.Traffic.Length }
                     .Concat(year.Months.SelectMany(m => new[] { m.Temperature, m.Swing, m.Wheels, m.Ground })).Concat(year.Traffic).Select(v => v.ToString("R", CultureInfo.InvariantCulture))));
+            if (Traffic is { } traffic)
+            {
+                Line($"{Directive}vehicles {traffic.FatigueTemperature:R} {traffic.FatigueStiffness:R}");
+                foreach (var v in traffic.Vehicles)
+                    writer.WriteLine(FormattableString.Invariant($"{Directive}vehicle {v.PerDay:R} {v.Speed:R} ")
+                        + string.Join(" ", v.Axles.Select(a => FormattableString.Invariant($"{a.Position:R} {a.Load:R} {a.Twin:R}"))) + " name " + v.Name.ReplaceLineEndings(" "));
+            }
             if (WheelSpacing != 0) Line($"{Directive}wheels {WheelSpacing:R}");
             foreach (var l in Layers)
                 Line($"{Directive}layer {l.Top:R} {l.YoungModulus:R} {l.PoissonRatio:R} {l.MeshSize:R}");

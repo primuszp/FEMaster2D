@@ -1,6 +1,6 @@
 # Pályaszerkezet egy napja: besugárzás és tengelysorozatok – terv
 
-Állapot: jóváhagyva; az 1. szakasz elkészült, a 2. és a 3. még nem.
+Állapot: jóváhagyva; az 1. és a 2. szakasz elkészült, a 3. még nem.
 
 ## Cél
 

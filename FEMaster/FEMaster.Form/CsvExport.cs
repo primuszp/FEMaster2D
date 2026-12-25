@@ -60,6 +60,14 @@ namespace FEMaster.Form
                 Row(writer, culture, new object[] { s.Month + 1, s.Part * hours, (s.Part + 1) * hours, s.Surface, s.Asphalt, s.Wheels, s.AsphaltStrain, s.SubgradeStrain, s.AsphaltDamage, s.SubgradeDamage, s.Settlement });
         }
 
+        /// <summary>What one pass of each vehicle does.</summary>
+        public static void Vehicles(TextWriter writer, VehiclePass[] passes, CultureInfo culture)
+        {
+            Row(writer, culture, new object[] { "Vehicle", "Per day", "Speed", "Asphalt strain across", "Asphalt strain along", "Ground strain", "Asphalt damage", "Ground damage", "Equal wheels for the asphalt", "Equal wheels for the ground" });
+            foreach (var p in passes)
+                Row(writer, culture, new object[] { p.Vehicle.Name.Replace(';', ' ').Replace(',', ' '), p.Vehicle.PerDay, p.Vehicle.Speed, p.Across.Max(), p.Along.Max(), p.Ground.Max(), p.AsphaltDamage, p.GroundDamage, p.AsphaltWheels, p.GroundWheels });
+        }
+
         private static IEnumerable<object> Headers(Model m) => Types(m).Select(t => Names.Of(t, m));
 
         private static double[][] Values(Model m) => Types(m).Select(t => m.GetCornerValues(t, out _, out _)).ToArray();
