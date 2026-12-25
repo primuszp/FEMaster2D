@@ -31,7 +31,7 @@ namespace FEMaster.Core
             ? new TimeCurve("", 0, new[] { (0.0, 1.0), (LoadDuration, 1.0), (LoadDuration, 0.0) }) : Always;
 
         // Factor 0 is the temperature at the start and 1 the given one, so the zero of the scale does not matter.
-        private double TemperatureFor(Condition c, double factor)
+        internal double TemperatureFor(Condition c, double factor)
             => c.Kind == ConditionKind.HeatExchange ? c.X + (c.Curve > 0 ? factor : 0) : InitialTemperature + (c.X - InitialTemperature) * factor;
 
         private double TemperatureAt(Condition c, double time, bool after) => TemperatureFor(c, HeatCurve(c).At(time, after));
@@ -46,6 +46,9 @@ namespace FEMaster.Core
 
         // A quarter of the usual steps, for many short runs of which only the largest strains and the end count (within about 2 %).
         internal bool HasFewSteps { get; set; }
+
+        /// <summary>Ends an analysis before its next time step.</summary>
+        internal System.Threading.CancellationToken Cancel { get; set; }
 
         // Steps end at every corner of the curves. They are short after a sudden change, and then longer and longer.
         private List<Moment> Moments(PronyTerm[][] relaxation, Thermal[] thermal, IEnumerable<int> loadCurves)

@@ -58,6 +58,40 @@ namespace FEMaster.Tests
             Assert.Equal(0, m.GetElementValue(ResultType.VonMises, 0), 6);
         }
 
+        // A bar at 60 degrees is like one at the reference temperature with exp(-0.03 x 40) of the strength.
+        [Theory]
+        [InlineData(ProblemTypes.PlaneStress, false)]
+        [InlineData(ProblemTypes.PlaneStress, true)]
+        [InlineData(ProblemTypes.PlaneStrain, true)]
+        [InlineData(ProblemTypes.Axisymmetric, false)]
+        [InlineData(ProblemTypes.Axisymmetric, true)]
+        public void HeatTakesStrengthAway(ProblemTypes type, bool sixNodes)
+        {
+            double left = Math.Exp(-0.03 * 40);
+            foreach (var (warm, cold) in new[]
+            {
+                (new Plasticity(40, 400, Softening: 0.03), new Plasticity(40 * left, 400 * left)),
+                (new Plasticity(0, 0, 12, 25, Viscosity: 50, Softening: 0.03), new Plasticity(0, 0, 12 * left, 25, Viscosity: 50))
+            })
+            {
+                var bars = new[] { warm, cold }.Select(law =>
+                {
+                    var m = Bar(type, law, -16);
+                    (m.AnalysisTime, m.InitialTemperature, m.Thermal) = (1, 60, new Thermal(1, 0, 0, 0, 0, 20));
+                    return Solve(m, sixNodes);
+                }).ToArray();
+                Assert.True(bars[0].GetElementValue(ResultType.PlasticStrain, 0) > 1e-4);
+                for (int i = 0; i < bars[0].ElementsNo; i++)
+                    Assert.Equal(bars[1].GetElementValue(ResultType.PlasticStrain, i), bars[0].GetElementValue(ResultType.PlasticStrain, i), 9);
+                Assert.Equal(bars[1].TimeSteps[^1].LargestDisplacement, bars[0].TimeSteps[^1].LargestDisplacement, 9);
+
+                // saved, and nothing is lost at the reference temperature
+                var text = new StringWriter();
+                bars[0].Write(text);
+                Assert.Equal(warm, Model.Load(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text.ToString()))).Plasticity);
+            }
+        }
+
         // The part that creeps comes back after unloading, the plastic one stays.
         [Theory]
         [InlineData(ProblemTypes.PlaneStress, false)]

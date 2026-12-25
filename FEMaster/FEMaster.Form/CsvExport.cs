@@ -60,12 +60,13 @@ namespace FEMaster.Form
                 Row(writer, culture, new object[] { s.Month + 1, s.Part * hours, (s.Part + 1) * hours, s.Surface, s.Asphalt, s.Wheels, s.AsphaltStrain, s.SubgradeStrain, s.AsphaltDamage, s.SubgradeDamage, s.Settlement });
         }
 
-        /// <summary>What one pass of each vehicle does.</summary>
-        public static void Vehicles(TextWriter writer, VehiclePass[] passes, CultureInfo culture)
+        /// <summary>What one pass of each vehicle does, in one state of the road or in the 24 hours of a day.</summary>
+        public static void Vehicles(TextWriter writer, VehicleState[] states, CultureInfo culture)
         {
-            Row(writer, culture, new object[] { "Vehicle", "Per day", "Speed", "Asphalt strain across", "Asphalt strain along", "Ground strain", "Asphalt damage", "Ground damage", "Equal wheels for the asphalt", "Equal wheels for the ground" });
-            foreach (var p in passes)
-                Row(writer, culture, new object[] { p.Vehicle.Name.Replace(';', ' ').Replace(',', ' '), p.Vehicle.PerDay, p.Vehicle.Speed, p.Across.Max(), p.Along.Max(), p.Ground.Max(), p.AsphaltDamage, p.GroundDamage, p.AsphaltWheels, p.GroundWheels });
+            Row(writer, culture, new object[] { "Hour", "Surface temperature", "Vehicle", "Passes", "Speed", "Asphalt strain across", "Asphalt strain along", "Ground strain", "Asphalt damage", "Ground damage", "Equal wheels for the asphalt", "Equal wheels for the ground", "Settlement by the first pass", "Equal wheels for the rut" });
+            foreach (var (state, hour) in states.Select((s, i) => (s, i)))
+                foreach (var p in state.Passes)
+                    Row(writer, culture, new object[] { states.Length > 1 ? hour : "", state.Road.Temperatures[0], p.Vehicle.Name.Replace(';', ' ').Replace(',', ' '), p.Vehicle.PerDay * state.Road.Days, p.Vehicle.Speed, p.Across.Max(), p.Along.Max(), p.Ground.Max(), p.AsphaltDamage, p.GroundDamage, p.AsphaltWheels, p.GroundWheels, p.Settlement, p.RutWheels });
         }
 
         private static IEnumerable<object> Headers(Model m) => Types(m).Select(t => Names.Of(t, m));

@@ -45,7 +45,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
     material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
   - A day of weather: air, sun, sky and wind warm any edge, hour by hour, and the heat is followed into the body
   - A year of climate and traffic on a pavement: temperature by month and hour, wheels by month and time of day, and the fatigue and rut they add up to
-  - Vehicles on a pavement: all axles of a truck roll by, one after the other, and the damage of each kind of vehicle is told
+  - Vehicles on a pavement: all axles of a truck roll by, one after the other, and the damage and rut of each kind of vehicle are told, also for every hour of a day
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 
@@ -215,8 +215,15 @@ plastic part stays. *Viscosity* makes the plastic flow take time (Perzyna): the 
 leaves more than a fast one; the WLF constants change this speed too. 0 = it flows at once. A viscosity needs an *Analysis time*. With a time curve for the wheel (a short pulse that repeats) this gives a rut that grows with every wheel, while asphalt that only yields
 stops after the first one.
 
+*Softening by heat* makes any strength fall by `exp(-softening * (T - reference temperature))`; 0 = heat does not change it. Measured cohesions of three asphalt mixtures at 40, 50 and 60 degrees
+([Huang et al. 2019](https://doi.org/10.3390/app9071489), table 8, for example 0.518, 0.389 and 0.273 MPa) and of another one up to 70 degrees ([Lv and Zhang 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8348693/), table 1)
+fall by 0.025 to 0.032 per degree. Without it, hot asphalt can seem to rut less than warm asphalt, because it also bends less.
+
+For ruts in asphalt give a *Yield stress* at which slow flow starts, far below the strength in a press. A friction angle of 30 to 40 degrees fits strength tests, but it makes the asphalt right below the wheel,
+where the pressure is high, so strong that it hardly flows at any temperature; the settlement then comes from the pulled bottom of the asphalt and follows the wrong hours.
+
 What these models leave out, so that results are not trusted too far:
-- the strength limit itself does not change with temperature or speed, only how fast the material flows above it; cohesion does not harden, and nothing cracks
+- the strength limit itself does not change with speed, and the friction angle not with temperature; cohesion does not harden, and nothing cracks
 - Poisson's ratio stays the same while the material creeps
 - in axisymmetric models and in plane stress the Drucker-Prager cone is fitted to compression. It gives too much strength when the body is pulled apart sideways, and from a friction
   angle of about 37 degrees on it has no limit for plane stress with equal pressure from both sides
@@ -340,37 +347,48 @@ the largest strain at the bottom of any of them counts.
    as it is then on average: 72 wheels in all. How long the wheel acts follows from its speed, its size and half the thickness of the asphalt.
 4. Every wheel is multiplied by the traffic, and the damage is added up (Miner). The charts show it by month and by time of day, *Save CSV...* writes all 72 states.
 
-The result also tells what the same traffic would do at a constant temperature, the mean of the year, so the effect of the climate can be read off. In the example June to August make about half of the fatigue, and May to September nearly all of the rut.
+The result also tells what the same traffic would do at a constant temperature, the mean of the year, so the effect of the climate can be read off. In the example June to August make about half of the fatigue, and July and August nearly 90 % of the rut.
 - **Fatigue:** `N = k1 * strain^-k2 * (E / Eref)^-k3`, where E is the stiffness of the lowest asphalt layer at the temperature and speed of the wheel, and Eref the one at the temperature at which the law was
   measured. Warm asphalt strains more but also bears more; `k3 = 0` leaves that out. k1 and k2 are those in the panel, under *Pavement life*. The strain is the one without yielding.
 - **Rut:** the settlement that a wheel leaves for good, times `wheels^b`. The exponent b is the slope of a repeated load test on logarithmic axes, often 0.4 to 0.5. This needs a layer that yields.
+- **Vehicles:** with *The vehicles of Analyse > Vehicles pass* whole trucks take the place of the single wheel. The wheels of the months then only tell how the traffic changes over the year. The result names the vehicles
+  that do the most; this takes about four minutes.
+- **Weather...** finds the temperature, the swing and the hottest hour of the chosen month from a day of air, sun and wind, as the wave that comes closest to the surface of that day. The hottest hour is the same for all months.
 - **Life:** the year is repeated, with traffic that grows by a given share each year, until the damage is 1 or the rut has the given depth.
 
 The model needs the heat conductivity and capacity of every layer, and asphalt with relaxation terms and WLF constants (see *Material values from tests*); without them the temperature changes nothing.
 All times are in seconds. Please keep in mind:
 - the temperature is that of the surface, not of the air; under the summer sun it is much warmer. Each month has average days, without heat waves or cold spells, which makes the rut too small
-- all wheels are like the load of the model, and in the same track; convert other axles to it first
+- all wheels are in the same track, and like the load of the model unless vehicles pass
 - stresses from the temperature itself (cracks in the cold), rain, frost heave and ageing are left out
 - the numbers are as good as the fatigue law, the strength and b. The asphalt stiffness of the example is measured; its strength, fatigue, climate and traffic are assumed
 
 ![Fatigue of the asphalt over the months](assets/pavement-year.png)
 
-**Vehicles:** *Analyse > Vehicles...* lets whole trucks roll over an axisymmetric pavement (*File > Examples > pavement-year* is a good start). Each vehicle has a number per day, a speed and any number of axles:
-the place behind the front, the load on one side, and the distance between twin wheels (0 = one wheel). *Run* takes some seconds and shows
+**Vehicles:** *Analyse > Vehicles...* lets whole trucks roll over an axisymmetric pavement (*File > Examples > traffic-day* is a good start). Each vehicle has a number per day, a speed and any number of axles:
+the place behind the front, the load on one side, and the distance between twin wheels (0 = one wheel). *Run* shows
 - the strain at the bottom of the asphalt, across and along the road, and at the top of the ground, while the chosen vehicle rolls by
 - which vehicles do the damage, in % of all, and how many wheels like the load of the model do as much to the asphalt as one pass
-- the life if every day has this temperature and traffic. The layers all have the temperature that you give; if the model shows temperatures, such as an hour of *sunny-day*, the vehicles can roll at those
+- the rut, if a material yields, and how much of it comes from each kind of vehicle
+- the life if every day has this temperature and traffic
+
+*Temperatures of the layers* is one temperature, the one that the model shows now, or the **24 hours of its day**: the weather beside the loaded surface (see *Air and weather*), when every day is like the one before.
+Each hour then has its own temperature in every depth and its share of the traffic, and the charts show the fatigue and the rut by hour, for all traffic and for one pass of the chosen vehicle. This tells when a restriction for
+heavy vehicles helps: in the example 76 % of the rut comes from 15 to 19 h, with 26 % of the vehicles, but only 38 % of the fatigue of the asphalt in its worst four hours, from 12 to 16 h. A day takes two to four minutes if the asphalt can yield, otherwise half a minute.
 
 How it works: for each size of wheel the pavement is computed once under a load that is put on and stays, and a rolling wheel is the sum of such loads along its way. This holds for elastic and viscoelastic layers, so
-yielding is left out, and layers that can open or slip with friction are refused. Axles that are close together are added up before the damage is counted: along the road they ease each other, across it they make it worse.
+yielding is left out of the strains, and layers that can open or slip with friction are refused. Axles that are close together are added up before the damage is counted: along the road they ease each other, across it they make it worse.
 Each peak counts with the fall before or after it (rainflow), then Miner's sum is taken at the place where all vehicles together do the most: under the middle of the track, or under one wheel of a pair.
+The rut comes from separate runs with the yielding layers: the axles press one after the other on the same place, each as long as its wheel is felt in the middle of the asphalt. What the first pass leaves is multiplied by `passes^b`,
+as in the year. In a day or a year every vehicle is followed in the states that make up 90 % of the rut; in the others its settlement is estimated from that of the largest wheel. The sum stays within about 1 %, but a light vehicle in a cool hour can be 30 % off.
 Please keep in mind:
 - every wheel has the pressure of the model, so a heavier one is felt over a larger circle; all vehicles drive in the same track
-- the other side of the axle is left out, and so are rolling friction and braking. The rut that vehicles leave is not part of this
+- the other side of the axle is left out, and so are rolling friction and braking. For the rut also the second wheel of a pair, and the shear that changes its direction under a rolling wheel
 - the vehicles that are there at first are assumed, with lengths in mm and forces in N
+- the depth of the rut depends very much on the strength: 0.8 instead of the assumed 0.6 MPa makes it about twenty times smaller in the example. Without tests on the asphalt trust the hours and the ranking of the vehicles more than the millimetres
 - the strain at the bottom of the asphalt changes by about 2 % with the elements, so the damage changes by about 10 %
 
-![A semitrailer rolls over a pavement](assets/vehicles.png)
+![The rut that vehicles make in each hour of a hot day](assets/vehicles.png)
 
 **Fine mesh at the load only:** with *Size growth* in the panel on the right, for example 0.1, the element sizes are those at the loads on the outlines,
 and elements further away are larger. This works in every kind of problem.
@@ -395,9 +413,9 @@ outlines with their own material in `%!region` (outline number from 0, E, nu, el
 viscoelastic terms in `%!relaxation` (0 = project material, then the layers from the top down, then the regions) and `%!time`,
 thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, `%!warmedup` for a start after many rounds of the curves, bonds in `%!bond` and densities in `%!density` (also),
 friction at borders in `%!friction` and gaps in `%!gap` (also),
-strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle, viscosity), gravity and rotation in `%!body`,
+strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle, viscosity, softening by heat), gravity and rotation in `%!body`,
 climate and traffic in `%!year` (hottest hour, speed, growth, temperature of the fatigue law, k3, b, rut depth, parts of the day, 4 values for each month, shares of the parts),
-vehicles in `%!vehicles` (temperature of the fatigue law, k3) and then `%!vehicle` for each (number per day, speed, 3 values for each axle, then `name`),
+vehicles in `%!vehicles` (temperature of the fatigue law, k3, b, rut depth, shares of the parts of the day) and then `%!vehicle` for each (number per day, speed, 3 values for each axle, then `name`),
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 

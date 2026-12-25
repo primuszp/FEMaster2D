@@ -73,8 +73,8 @@ namespace FEMaster.Tests
         [InlineData(true)]
         public void StrengthAndViscosityAreFoundAgain(bool isMetal)
         {
-            var known = isMetal ? Known with { Plasticity = new Plasticity(0.6, Viscosity: 400) } : Known;
-            var start = Asphalt with { Thermal = Known.Thermal, Plasticity = isMetal ? new Plasticity(1) : default };
+            var known = isMetal ? Known with { Plasticity = new Plasticity(0.6, Viscosity: 400, Softening: 0.03) } : Known;
+            var start = Asphalt with { Thermal = Known.Thermal, Plasticity = isMetal ? new Plasticity(1, Softening: 0.03) : default };
             StrengthTest Press(double confinement, double rate)
             {
                 var m = Cylinder(known, confinement, 0);

@@ -229,7 +229,7 @@ namespace FEMaster.Core
         {
             public readonly YieldPoint[] Points;
             public readonly YieldLaw Law;
-            public double Viscosity, Duration; // of this step
+            public double Viscosity, Duration, Weaker = 1; // of this step
             private readonly double[] done = new double[1]; // share of the step up to the last solved load
             private double tried;
             public YieldingPart(int[] nodes, int material, YieldPoint[] points, YieldLaw law) : base(nodes, material)
@@ -260,7 +260,7 @@ namespace FEMaster.Core
                 double time = (share - done[0]) * Duration;
                 tried = share;
                 // the limit is in terms of sqrt(J2) = von Mises stress / sqrt(3), the flow is sqrt(3) x the plastic strain
-                var law = Law with { Left = Scale, Resistance = Viscosity == 0 ? 0 : Viscosity / (3 * time * Scale) };
+                var law = Law with { Left = Scale, Weaker = Weaker, Resistance = Viscosity == 0 ? 0 : Viscosity / (3 * time * Scale) };
                 Span<double> strain = stackalloc double[4], past = stackalloc double[4], tangent = stackalloc double[16], symmetric = stackalloc double[16];
                 foreach (var point in Points)
                 {

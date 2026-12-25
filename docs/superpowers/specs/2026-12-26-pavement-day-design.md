@@ -1,6 +1,6 @@
 # Pályaszerkezet egy napja: besugárzás és tengelysorozatok – terv
 
-Állapot: jóváhagyva; az 1. és a 2. szakasz elkészült, a 3. még nem.
+Állapot: jóváhagyva; mindhárom szakasz elkészült.
 
 ## Cél
 
@@ -83,12 +83,13 @@ Eldobható próbakóddal, a `pavement-year` minta szerkezetén (20 cm aszfalt). 
 
 ### 3. A nap összegzése
 - A nap 24 órája, óránként saját hőmérsékleti profillal és a járművek napi eloszlásával.
-- Nyomvály: járművenként egy sorozat a képlékeny modellen, néhány jellemző órára, köztük interpolálva; a darabszám hatása a meglévő b kitevővel.
+- Nyomvály: járművenként egy sorozat a képlékeny modellen, a nyomvály 90 %-át adó órákra, a többire a legnagyobb kerékéből becsülve; a darabszám hatása a meglévő b kitevővel.
 - Eredmény: kár óránként és járműfajtánként, egy túlterhelt jármű hány szabványossal ér fel, melyik órában érdemes korlátozni.
 - Végül ugyanez a felszíni hőmérleg és járműtábla az éves számításba is bekerül.
 
 ## Korlátok
 
+- A nyomvályhoz a folyási küszöb (nem a törőszilárdság) kell: súrlódási szöggel az aszfalt a kerék alatt melegben sem folyik, és rossz órák jönnek ki.
 - A nyomvályúnál a kerék egy helyben nyom, ezért a gördülés irányt váltó nyírása és a szomszéd tengely oldalhatása kimarad.
 - Nincs eső, párolgás, árnyék, felhőváltozás (hacsak nem mért adatból), öregedés.
 - A napi hőmozgás saját feszültsége és a hidegrepedés külön lépés lenne; a hőtágulás a programban ehhez megvan.

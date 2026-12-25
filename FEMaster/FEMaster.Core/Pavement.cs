@@ -18,7 +18,7 @@ namespace FEMaster.Core
     /// <param name="Type">Axisymmetric = circle; plane strain = strip without end; plane stress = plate that is loaded on its edge.</param>
     public sealed record Pavement(PavementLayer[] Layers, double Pressure, double Radius, double WheelSpacing = 0, ProblemTypes Type = ProblemTypes.Axisymmetric)
     {
-        private const int LoadedEdge = 3; // of the outline
+        internal const int LoadedEdge = 3; // of the outline
 
         private static readonly Condition Middle = new Condition(ConditionKind.Support, 0, 4, 1, 1, 0);
 

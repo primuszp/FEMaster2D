@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using FEMaster.Core;
@@ -26,14 +27,17 @@ namespace FEMaster.Form
 
         private readonly Model model;
         private readonly DataGridView vehicles = Theme.Grid("Vehicles"), axles = Theme.Grid("Axles");
-        private readonly TextBox temperature, fatigueTemperature, stiffness;
-        private readonly CheckBox shown;
+        private readonly TextBox temperature, shares, fatigueTemperature, stiffness, exponent, limit;
+        private readonly ComboBox state = Theme.Choice("Temperatures"); // one for all layers, those of the model, the hours of a day
         private readonly ComboBox show = Theme.Choice("Chart");
         private readonly Chart chart = new Chart { Dock = DockStyle.Fill };
         private readonly Label result;
         private readonly Button run, save;
         private readonly Control left;
-        private VehiclePass[] results;
+        private readonly List<(string Name, Action Draw)> charts = new List<(string, Action)>();
+        private CancellationTokenSource running;
+        private VehicleTraffic computed;
+        private VehicleState[] results;
         private DataGridViewRow chosen; // whose axles are shown
         private bool isShowing;
 
@@ -46,11 +50,11 @@ namespace FEMaster.Form
             var start = model.Traffic ?? Example;
             Theme.Dialog(this);
             Text = "Vehicles";
-            ClientSize = new Size(LogicalToDeviceUnits(1120), LogicalToDeviceUnits(740));
-            MinimumSize = new Size(LogicalToDeviceUnits(1000), LogicalToDeviceUnits(660));
+            ClientSize = new Size(LogicalToDeviceUnits(1180), LogicalToDeviceUnits(800));
+            MinimumSize = new Size(LogicalToDeviceUnits(1060), LogicalToDeviceUnits(740));
             Padding = new Padding(LogicalToDeviceUnits(12));
 
-            foreach (string column in new[] { "Vehicle", "Per day", "Speed", "Equals wheels", "% of asphalt damage", "% of ground damage" }) vehicles.Columns.Add(column, column);
+            foreach (string column in new[] { "Vehicle", "Per day", "Speed", "Equals wheels", "% of asphalt damage", "% of ground damage", "% of rut" }) vehicles.Columns.Add(column, column);
             vehicles.Columns[0].FillWeight = 190;
             foreach (string column in new[] { "Behind the front", "Load on one side", "Distance of twin wheels" }) axles.Columns.Add(column, column);
             foreach (DataGridViewColumn c in vehicles.Columns.Cast<DataGridViewColumn>().Concat(axles.Columns.Cast<DataGridViewColumn>())) c.SortMode = DataGridViewColumnSortMode.NotSortable;
@@ -65,13 +69,19 @@ namespace FEMaster.Form
             foreach (var v in start.Vehicles) vehicles.Rows[vehicles.Rows.Add(v.Name, Write(v.PerDay), Write(v.Speed))].Tag = v.Axles.Select(a => new[] { Write(a.Position), Write(a.Load), Write(a.Twin) }).ToArray();
 
             var fields = ValueDialog.NewTable();
-            temperature = ValueDialog.AddField(fields, "Temperature of the layers", model.InitialTemperature);
-            shown = new CheckBox { Text = "Use the temperatures that the model shows now", AutoSize = true, Enabled = model.Temperatures != null, Checked = model.Temperatures != null };
-            fields.Controls.Add(shown);
-            fields.SetColumnSpan(shown, 2);
+            state.Items.AddRange(new object[] { "One temperature", "Shown by the model now", "24 hours of its day" });
+            state.SelectedIndex = HasDay(model) ? 2 : model.Temperatures != null ? 1 : 0;
+            state.Dock = DockStyle.Fill;
+            fields.Controls.Add(new Label { Text = "Temperatures of the layers", AutoSize = true, Anchor = AnchorStyles.Left });
+            fields.Controls.Add(state);
+            temperature = ValueDialog.AddField(fields, "The one temperature", model.InitialTemperature);
+            shares = ValueDialog.AddField(fields, "Traffic in equal parts of the day", 0);
+            shares.Text = string.Join("; ", start.Shares.Select(Write));
             fatigueTemperature = ValueDialog.AddField(fields, "Fatigue law measured at temperature", start.FatigueTemperature);
             stiffness = ValueDialog.AddField(fields, "Fatigue: exponent k3 of the stiffness", start.FatigueStiffness);
-            temperature.Enabled = !shown.Checked;
+            exponent = ValueDialog.AddField(fields, "Rut: exponent b of the passes", start.RutExponent);
+            limit = ValueDialog.AddField(fields, "Rut: depth that is allowed", start.RutLimit);
+            ShowState();
 
             var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
             table.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
@@ -87,9 +97,7 @@ namespace FEMaster.Form
             run = CurvesDialog.Tool("Run", Run);
             run.BackColor = Theme.Accent;
             save = CurvesDialog.Tool("Save CSV...", () => saveTable("vehicles", w => CsvExport.Vehicles(w, results, CultureInfo.CurrentCulture)));
-            show.Width = LogicalToDeviceUnits(260);
-            show.Items.AddRange(new object[] { "Asphalt, across the road", "Asphalt, along the road", "Ground, downward" });
-            show.SelectedIndex = 0;
+            show.Width = LogicalToDeviceUnits(300);
             result = new Label { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 8, 3, 0) };
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
             right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -113,7 +121,8 @@ namespace FEMaster.Form
                 AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(3, 8, 3, 0),
                 Text = "Load: of the wheel, or of the pair of wheels, on one side of the axle. Every wheel has the pressure of the model, so a heavier one is felt over a larger circle.\n"
                     + "Write in the last row to add a vehicle or an axle; Del removes the row that is chosen. Rows of axles can be pasted from a spreadsheet.\n"
-                    + "Relaxation must be given in seconds. The fatigue constants k1 and k2 are in the panel of the model, under Pavement life. Permanent settlement is not part of this."
+                    + "Relaxation must be given in seconds. The fatigue constants k1 and k2 are in the panel of the model, under Pavement life.\n"
+                    + "The day is that of the weather beside the loaded surface (Air, with Weather of a day as its time curve). Rut: one track, and of twin wheels only one of the pair."
             };
             all.Controls.Add(help, 0, 1);
             all.SetColumnSpan(help, 2);
@@ -144,21 +153,24 @@ namespace FEMaster.Form
             };
             vehicles.CurrentCellChanged += (s, e) => { if (vehicles.CurrentRow != chosen) ShowVehicle(); };
             vehicles.UserAddedRow += (s, e) => ShowVehicle(); // the row that is being written now takes axles
-            temperature.TextChanged += (s, e) => Clear();
-            fatigueTemperature.TextChanged += (s, e) => Clear();
-            stiffness.TextChanged += (s, e) => Clear();
-            shown.CheckedChanged += (s, e) =>
+            foreach (var box in new[] { temperature, shares, fatigueTemperature, stiffness, exponent, limit }) box.TextChanged += (s, e) => Clear();
+            state.SelectedIndexChanged += (s, e) =>
             {
-                temperature.Enabled = !shown.Checked;
+                ShowState();
                 Clear();
             };
             show.SelectedIndexChanged += (s, e) => Draw();
+            FormClosed += (s, e) => running?.Cancel();
             Shown += (s, e) => ShowVehicle();
             Clear();
         }
 
         private static Axle[] Semitrailer(double load)
             => new[] { new Axle(0, 35000, 0), new Axle(3600, 55000 * load, 330), new Axle(9200, 36500 * load, 0), new Axle(10510, 36500 * load, 0), new Axle(11820, 36500 * load, 0) };
+
+        private static bool HasDay(Model model) => model.Curves.Any(c => c.Period == 86400) && model.Conditions.Any(c => c.Kind == ConditionKind.HeatExchange && c.Curve > 0);
+
+        private void ShowState() => (temperature.Enabled, shares.Enabled) = (state.SelectedIndex == 0, state.SelectedIndex == 2);
 
         private static string Write(double v) => v.ToString("R", CultureInfo.CurrentCulture);
 
@@ -200,6 +212,7 @@ namespace FEMaster.Form
 
         private void Clear()
         {
+            running?.Cancel();
             results = null;
             save.Enabled = show.Enabled = false;
             isShowing = true;
@@ -225,7 +238,11 @@ namespace FEMaster.Form
                         ((string[][])row.Tag ?? Array.Empty<string[]>()).Select(a => new Axle(Number(a[0], name + ", place of an axle"), Number(a[1], name + ", load of an axle"),
                             a[2] == "" ? 0 : Number(a[2], name + ", twin wheels"))).ToArray());
                 }).ToArray();
-                var traffic = new VehicleTraffic(read, Number(fatigueTemperature.Text, "Temperature of the fatigue law"), Number(stiffness.Text, "Exponent k3"));
+                var traffic = new VehicleTraffic(read, Number(fatigueTemperature.Text, "Temperature of the fatigue law"), Number(stiffness.Text, "Exponent k3"))
+                {
+                    RutExponent = Number(exponent.Text, "Exponent b"), RutLimit = Number(limit.Text, "Depth of the rut"),
+                    Shares = shares.Text.Split(new[] { ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Select(t => Number(t, "Traffic in parts of the day")).ToArray()
+                };
                 traffic.Validate();
                 return traffic;
             }
@@ -238,66 +255,148 @@ namespace FEMaster.Form
 
         private async void Run()
         {
+            if (running != null)
+            {
+                running.Cancel();
+                (run.Text, run.Enabled) = ("Stopping...", false);
+                return;
+            }
             if (ReadTraffic() is not { } traffic) return;
-            if (!shown.Checked && !ValueDialog.Check(temperature)) return;
+            if (state.SelectedIndex == 0 && !ValueDialog.Check(temperature)) return;
             Clear();
-            var (depths, temperatures) = shown.Checked ? VehicleTraffic.Profile(model) : (new[] { 0.0 }, new[] { ValueDialog.Parse(temperature.Text).Value });
-            left.Enabled = run.Enabled = false;
-            Tell("Running, for some seconds.", Theme.Text);
-            string error = null;
-            VehiclePass[] found = null;
+            var mine = running = new CancellationTokenSource();
+            int chosenState = state.SelectedIndex;
+            double one = ValueDialog.Parse(temperature.Text) ?? 0;
+            left.Enabled = false;
+            run.Text = "Stop";
+            Tell("Running. A day takes about four minutes if the asphalt can yield.", Theme.Text);
+            var progress = new Progress<(int Done, int All)>(p => { if (!mine.IsCancellationRequested && results == null) Tell($"Running: {p.Done} of {p.All}", Theme.Text); });
             try
             {
-                found = await Task.Run(() => traffic.Run(model, depths, temperatures));
+                var found = await Task.Run(() =>
+                {
+                    if (chosenState == 1 && model.Temperatures == null) throw new InvalidOperationException("The model shows no temperatures now: run its analysis first.");
+                    var (depths, hourly) = chosenState == 2 ? VehicleTraffic.Day(model) : (null, null);
+                    if (chosenState == 0) (depths, hourly) = (new[] { 0.0 }, new[] { new[] { one } });
+                    else if (chosenState == 1)
+                    {
+                        var (z, now) = VehicleTraffic.Profile(model);
+                        (depths, hourly) = (z, new[] { now });
+                    }
+                    var states = chosenState == 2 ? traffic.Hours(hourly) : new[] { new RoadState(hourly[0], 1) };
+                    return traffic.Run(model, depths, states, true, (done, all) => ((IProgress<(int, int)>)progress).Report((done, all)), mine.Token);
+                });
+                if (IsDisposed || mine.IsCancellationRequested) return;
+                (computed, results) = (traffic, found);
+                ShowResults();
+            }
+            catch (OperationCanceledException)
+            {
             }
             catch (InvalidOperationException e)
             {
-                error = e.Message;
+                if (!IsDisposed && !mine.IsCancellationRequested) Tell(e.Message, Theme.Load);
             }
-            if (IsDisposed) return;
-            left.Enabled = run.Enabled = true;
-            if (error == null) ShowResults(found);
-            else Tell(error, Theme.Load);
+            finally
+            {
+                running = null;
+                if (!IsDisposed)
+                {
+                    left.Enabled = run.Enabled = true;
+                    run.Text = "Run";
+                    if (mine.IsCancellationRequested) Tell("Stopped.", Theme.Dim);
+                }
+            }
         }
 
-        private void ShowResults(VehiclePass[] found)
+        // What all passes of a vehicle in one state do in a day.
+        private double Asphalt(VehicleState s, int vehicle) => s.Road.Days * s.Passes[vehicle].Vehicle.PerDay * s.Passes[vehicle].AsphaltDamage;
+        private double Ground(VehicleState s, int vehicle) => s.Road.Days * s.Passes[vehicle].Vehicle.PerDay * s.Passes[vehicle].GroundDamage;
+        private double Rut(VehicleState s, int vehicle) => s.Road.Days * computed.RutShare(s.Passes[vehicle]);
+
+        private void ShowResults()
         {
-            results = found;
-            double asphalt = found.Sum(p => p.Vehicle.PerDay * p.AsphaltDamage), ground = found.Sum(p => p.Vehicle.PerDay * p.GroundDamage);
+            int count = computed.Vehicles.Length;
+            var all = Enumerable.Range(0, count).ToArray();
+            double Day(Func<VehicleState, int, double> of) => results.Sum(s => all.Sum(k => of(s, k)));
+            double asphalt = Day(Asphalt), ground = Day(Ground), rut = Day(Rut);
             isShowing = true;
-            for (int i = 0; i < found.Length; i++)
+            foreach (int k in all)
             {
-                var (cells, p) = (vehicles.Rows[i].Cells, found[i]);
-                cells[Inputs].Value = Text(p.AsphaltWheels, "G3");
-                cells[Inputs + 1].Value = Text(100 * p.Vehicle.PerDay * p.AsphaltDamage / asphalt, "F1");
-                cells[Inputs + 2].Value = Text(100 * p.Vehicle.PerDay * p.GroundDamage / ground, "F1");
+                var cells = vehicles.Rows[k].Cells;
+                double Of(Func<VehicleState, int, double> of) => results.Sum(s => of(s, k));
+                cells[Inputs].Value = Text(results.Sum(s => s.Road.Days * s.Passes[k].AsphaltDamage) / results.Sum(s => s.Road.Days * s.Passes[k].AsphaltDamage / s.Passes[k].AsphaltWheels), "G3");
+                cells[Inputs + 1].Value = Text(100 * Of(Asphalt) / asphalt, "F1");
+                cells[Inputs + 2].Value = Text(100 * Of(Ground) / ground, "F1");
+                cells[Inputs + 3].Value = Text(100 * Of(Rut) / rut, "F1");
             }
             isShowing = false;
-            save.Enabled = show.Enabled = true;
-            Draw();
 
+            charts.Clear();
             var lines = new List<string>();
-            if (!double.IsNaN(asphalt)) lines.Add($"Asphalt: {Years(asphalt)} until it cracks, if every day has this temperature and traffic");
-            if (!double.IsNaN(ground)) lines.Add($"Ground: {Years(ground)}");
+            if (results.Length > 1)
+            {
+                if (!double.IsNaN(asphalt)) ByHour("Fatigue of the asphalt", Asphalt, p => p.AsphaltDamage, asphalt);
+                if (!double.IsNaN(ground)) ByHour("Damage of the ground", Ground, p => p.GroundDamage, ground);
+                if (!double.IsNaN(rut)) ByHour("Rut", Rut, p => Math.Pow(Math.Max(p.Settlement, 0), 1 / computed.RutExponent), rut);
+                charts.Add(("Surface temperature by hour", () => Hourly("Temperature of the surface over the hours of the day", results.Select(s => s.Road.Temperatures[0]))));
+            }
+            charts.Add(("Strain of the asphalt, across the road", () => Strain("Tension across the road", p => p.Across)));
+            charts.Add(("Strain of the asphalt, along the road", () => Strain("Tension along the road", p => p.Along)));
+            charts.Add(("Strain of the ground, downward", () => Strain("Compression of the ground", p => p.Ground)));
+            show.Items.Clear();
+            show.Items.AddRange(charts.Select(c => (object)c.Name).ToArray());
+            save.Enabled = show.Enabled = true;
+            show.SelectedIndex = 0;
+
+            lines.Insert(0, "If every day is like this one:");
+            if (!double.IsNaN(ground)) lines.Insert(1, $"Ground: {Years(1 / ground / 365)}");
+            if (!double.IsNaN(asphalt)) lines.Insert(1, $"Asphalt: {Years(1 / asphalt / 365)} until it cracks");
+            lines.Add(double.IsNaN(rut) ? "No rut: no layer has a strength (cohesion or yield stress)."
+                : $"Rut: {Math.Pow(365 * rut, computed.RutExponent):G3} after a year, {computed.RutLimit:G4} after {Years(Math.Pow(computed.RutLimit, 1 / computed.RutExponent) / rut / 365)}");
+            if (!double.IsNaN(rut) && PavementYear.RutIsBelow(model)) lines.Add("The asphalt has a friction angle: pressed by the wheel it hardly flows near the hot surface, so the hours of the rut are not reliable. A yield stress shows them.");
             if (double.IsNaN(asphalt) || double.IsNaN(ground)) lines.Add("Give k1 and k2 under Pavement life for the damage of the asphalt and of the ground.");
             if (model.Materials.All(m => m.Relaxation.Length == 0)) lines.Add("Speed and temperature change nothing here: the asphalt has no relaxation terms.");
             Tell(string.Join("\n", lines), Theme.Text);
 
             static string Text(double v, string format) => double.IsFinite(v) ? v.ToString(format) : "-";
-            static string Years(double perDay) => 1 / perDay / 365 is var years && years > 999 ? "more than 999 years" : $"{years:G3} years";
+            static string Years(double years) => years > 999 ? "more than 999 years" : $"{years:G3} years";
+
+            // The 4 hours in a row that do the most are those worth a restriction.
+            void ByHour(string name, Func<VehicleState, int, double> of, Func<VehiclePass, double> onePass, double sum)
+            {
+                charts.Add((name + " by hour", () => Hourly($"{name}: share of each hour in %", results.Select(s => 100 * all.Sum(k => of(s, k)) / sum))));
+                charts.Add((name + ", one pass by hour", () =>
+                {
+                    int k = Chosen;
+                    var values = results.Select(s => onePass(s.Passes[k])).ToArray();
+                    Hourly($"{name}: one pass of {computed.Vehicles[k].Name}, in % of the mean hour", values.Select(v => 100 * v / values.Average()));
+                }));
+                double In(int from, Func<VehicleState, double> what) => Enumerable.Range(from, 4).Sum(h => what(results[h % 24]));
+                double Hour(VehicleState s) => all.Sum(k => of(s, k));
+                int worst = Enumerable.Range(0, 24).MaxBy(h => In(h, Hour));
+                lines.Add($"{name}: {100 * In(worst, Hour) / sum:F0} % from {worst} to {(worst + 4) % 24} h, with {100 * In(worst, s => s.Road.Days):F0} % of the vehicles");
+            }
+        }
+
+        private int Chosen => vehicles.CurrentRow is { } row && row.Index < computed.Vehicles.Length ? row.Index : 0;
+
+        // Level pieces, from 0 to 24 hours.
+        private void Hourly(string title, IEnumerable<double> values)
+            => chart.Display(title, values.SelectMany((v, h) => new[] { ((double)h, v), (h + 1.0, v) }).Prepend((0, 0)).Append((24, 0)).ToArray());
+
+        private void Strain(string what, Func<VehiclePass, double[]> of)
+        {
+            int hour = Enumerable.Range(0, results.Length).MaxBy(s => of(results[s].Passes[Chosen]).Max());
+            var p = results[hour].Passes[Chosen];
+            string when = results.Length > 1 ? $" from {hour} to {hour + 1} h, when it is largest" : "";
+            chart.Display($"{what}, microstrain, while it passes{when}", p.Distances.Select((x, k) => (x, of(p)[k] * 1e6)).ToArray());
         }
 
         private void Draw()
         {
-            int i = vehicles.CurrentRow?.Index ?? -1;
-            if (results == null || i < 0 || i >= results.Length)
-            {
-                chart.Display("", Array.Empty<(double, double)>());
-                return;
-            }
-            var p = results[i];
-            var (what, strain) = show.SelectedIndex switch { 0 => ("Tension across the road", p.Across), 1 => ("Tension along the road", p.Along), _ => ("Compression of the ground", p.Ground) };
-            chart.Display($"{what}, microstrain, while it passes", p.Distances.Select((x, k) => (x, strain[k] * 1e6)).ToArray());
+            if (results != null && show.SelectedIndex >= 0) charts[show.SelectedIndex].Draw();
+            else chart.Display("", Array.Empty<(double, double)>());
         }
     }
 }
