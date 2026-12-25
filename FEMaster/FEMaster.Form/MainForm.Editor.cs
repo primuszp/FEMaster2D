@@ -228,6 +228,7 @@ namespace FEMaster.Form
             edit.DropDownItems.Add(new ToolStripMenuItem("&Fit Material to Tests...", null, (s, e) => FitMaterial()) { ToolTipText = "Stiffness over time and temperature, strength and viscosity from measured tables" });
             menuStrip.Items.Insert(1, edit);
 
+            analyseMenu.DropDownItems.Add(new ToolStripMenuItem("&Climate and Traffic of a Year...", null, (s, e) => EditYear()) { ToolTipText = "What temperature and traffic do to a pavement, added up over the months and the time of day" });
             analyseMenu.DropDownItems.Insert(0, meshItem = Command("&Generate Mesh", (s, e) => GenerateMesh(), Keys.Control | Keys.G));
 
             showMenu.DropDownItems.Insert(0, Command("&Zoom to Fit", (s, e) => FitToView(), Keys.Control | Keys.D0));
@@ -368,6 +369,17 @@ namespace FEMaster.Form
         }
 
         /// <summary>Returns the names of the curves, or null if the user cancelled.</summary>
+        private void EditYear()
+        {
+            if (Pavement.Of(model) == null || model.Layers.Length == 0)
+            {
+                MessageBox.Show(this, "This needs a pavement with at least one layer on the ground: File > Pavement..., or File > Examples > pavement-year.", "Climate and traffic", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var dialog = new YearDialog(model, SaveTable))
+                if (dialog.ShowDialog(this) == DialogResult.OK) editTool.Try(() => editor.Apply(m => m.Year = dialog.Year, keepResults: true));
+        }
+
         private void FitMaterial()
         {
             using (var dialog = new FitDialog(model))

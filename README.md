@@ -43,6 +43,7 @@ FEMaster 2D is a modernized implementation of the classical finite element metho
   - Time curves: every load and edge temperature can follow its own curve, once or repeated, in every problem type
   - Pavement life: allowed load repetitions `N = k1 * strain^-k2` from the strain at the bottom of the asphalt (the project
     material) and at the top of the subgrade (the lowest layer), with constants you enter; no design rule is built in
+  - A year of climate and traffic on a pavement: temperature by month and hour, wheels by month and time of day, and the fatigue and rut they add up to
   - Automatic handling of boundary conditions and support reactions
   - Efficient memory-optimized solver implementation
 
@@ -306,6 +307,28 @@ the largest strain at the bottom of any of them counts.
 
 ![Pavement of twelve layers](assets/pavement-layers.png)
 
+**Climate and traffic of a year:** *Analyse > Climate and Traffic of a Year...* shows what the seasons, the time of day and the traffic do to a pavement together. *File > Examples > pavement-year* is ready to run.
+1. A table gives for each month the temperature of the surface, how far it swings up and down on a day, the wheels per day and the stiffness of the ground (below 1 while it is wet or thaws).
+2. The heat is followed down through the layers for every hour of the year.
+3. The day is cut into equal parts, each with its share of the traffic, for example six of 4 hours. In each part of each month one wheel passes over the asphalt, which is as warm in every depth
+   as it is then on average: 72 wheels in all. How long the wheel acts follows from its speed, its size and half the thickness of the asphalt.
+4. Every wheel is multiplied by the traffic, and the damage is added up (Miner). The charts show it by month and by time of day, *Save CSV...* writes all 72 states.
+
+The result also tells what the same traffic would do at a constant temperature, the mean of the year, so the effect of the climate can be read off. In the example June to August make about half of the fatigue, and May to September nearly all of the rut.
+- **Fatigue:** `N = k1 * strain^-k2 * (E / Eref)^-k3`, where E is the stiffness of the lowest asphalt layer at the temperature and speed of the wheel, and Eref the one at the temperature at which the law was
+  measured. Warm asphalt strains more but also bears more; `k3 = 0` leaves that out. k1 and k2 are those in the panel, under *Pavement life*. The strain is the one without yielding.
+- **Rut:** the settlement that a wheel leaves for good, times `wheels^b`. The exponent b is the slope of a repeated load test on logarithmic axes, often 0.4 to 0.5. This needs a layer that yields.
+- **Life:** the year is repeated, with traffic that grows by a given share each year, until the damage is 1 or the rut has the given depth.
+
+The model needs the heat conductivity and capacity of every layer, and asphalt with relaxation terms and WLF constants (see *Material values from tests*); without them the temperature changes nothing.
+All times are in seconds. Please keep in mind:
+- the temperature is that of the surface, not of the air; under the summer sun it is much warmer. Each month has average days, without heat waves or cold spells, which makes the rut too small
+- all wheels are like the load of the model, and in the same track; convert other axles to it first
+- stresses from the temperature itself (cracks in the cold), rain, frost heave and ageing are left out
+- the numbers are as good as the fatigue law, the strength and b. The asphalt stiffness of the example is measured; its strength, fatigue, climate and traffic are assumed
+
+![Fatigue of the asphalt over the months](assets/pavement-year.png)
+
 **Fine mesh at the load only:** with *Size growth* in the panel on the right, for example 0.1, the element sizes are those at the loads on the outlines,
 and elements further away are larger. This works in every kind of problem.
 
@@ -330,6 +353,7 @@ viscoelastic terms in `%!relaxation` (0 = project material, then the layers from
 thermal data in `%!thermal` (numbered in the same way) and `%!temperature`, bonds in `%!bond` and densities in `%!density` (also),
 friction at borders in `%!friction` and gaps in `%!gap` (also),
 strengths in `%!yield` (also: yield stress, hardening, cohesion, friction angle, dilation angle, viscosity), gravity and rotation in `%!body`,
+climate and traffic in `%!year` (hottest hour, speed, growth, temperature of the fatigue law, k3, b, rut depth, parts of the day, 4 values for each month, shares of the parts),
 time curves in `%!curve` (period, then time and factor of each point, then `name`). Other readers
 of the format skip these, so they do not see supports and loads given on outlines, and use one material everywhere.
 
