@@ -196,6 +196,7 @@ namespace FEMaster.Core
             var held = relaxation.Select(terms => 1 - terms.Sum(t => t.Share)).ToArray();
             var thermal = Materials.Select(m => m.Thermal).Append(default).ToArray();
             var viscosity = Materials.Select(m => m.Plasticity.Viscosity).Append(0).ToArray();
+            var materialsNow = Materials;
             // what yields remembers its strains itself, without the plastic ones
             PronyTerm[] TermsOf(Part part) => part is YieldingPart ? Array.Empty<PronyTerm>() : relaxation[part.Material];
             foreach (var part in parts)
@@ -218,18 +219,20 @@ namespace FEMaster.Core
             // Share of a change during a step that is still felt at its end.
             static double Felt(PronyTerm t, double step) => step == 0 ? 1 : -double.ExpM1(-step / t.Time) * t.Time / step;
 
-            // Length of a step as each part feels it, from the mean temperature of its corners.
+            // Mean temperature of the corners of a part.
+            double MeanAt(Part part, double[] at)
+            {
+                int corners = part.IsSide ? 2 : part is YieldingPart && !QuadraticElements ? part.Nodes.Length : 3;
+                double sum = 0;
+                for (int i = 0; i < corners; i++) sum += at[mesh.OriginOf(part.Nodes[i])];
+                return sum / corners;
+            }
+
+            // Length of a step as each part feels it.
             double[] OwnSteps(int s) => parts.Select(part =>
             {
                 if ((relaxation[part.Material].Length == 0 && viscosity[part.Material] == 0) || steps[s].Step == 0) return steps[s].Step;
-                int corners = part.IsSide ? 2 : part is YieldingPart && !QuadraticElements ? part.Nodes.Length : 3;
-                double mean = 0;
-                for (int i = 0; i < corners; i++)
-                {
-                    int n = mesh.OriginOf(part.Nodes[i]);
-                    mean += (temperatures[Math.Max(s - 1, 0)][n] + temperatures[s][n]) / (2 * corners);
-                }
-                return steps[s].Step / thermal[part.Material].Shift(mean);
+                return steps[s].Step / thermal[part.Material].Shift((MeanAt(part, temperatures[Math.Max(s - 1, 0)]) + MeanAt(part, temperatures[s])) / 2);
             }).ToArray();
 
             // The system depends on the length of the step only, unless the relaxation changes with the temperature.
@@ -256,6 +259,7 @@ namespace FEMaster.Core
             var results = new List<TimeStep>();
             for (int s = 0; s < steps.Count; s++)
             {
+                Cancel.ThrowIfCancellationRequested();
                 if (!solvers.ContainsKey(Key(s)))
                 {
                     // prepares as many as the computer can do at once
@@ -319,6 +323,7 @@ namespace FEMaster.Core
                     {
                         if (parts[p] is not YieldingPart part) continue;
                         (part.Viscosity, part.Duration) = (viscosity[part.Material], ownSteps[p]);
+                        if (materialsNow[part.Material].Plasticity.Softening > 0) part.Weaker = materialsNow[part.Material].StrengthLeft(MeanAt(part, temperatures[s]));
                         if (felts[p].Length == 0) continue;
                         part.Scale = scale[p];
                         var fades = relaxation[part.Material].Select(t => Math.Exp(-ownSteps[p] / t.Time)).ToArray();
@@ -484,7 +489,7 @@ namespace FEMaster.Core
                     for (int corner = 0; corner < 3 && extend; corner++)
                     {
                         for (int j = 0; j < 4; j++) unused[j] = 2 * at[corner].Stress[j] - (at[0].Stress[j] + at[1].Stress[j] + at[2].Stress[j]) / 3;
-                        extend = !p.Law.IsBeyond(unused, 0);
+                        extend = !(p.Law with { Weaker = p.Weaker }).IsBeyond(unused, 0);
                     }
                     for (int corner = 0; corner < 3; corner++)
                     {

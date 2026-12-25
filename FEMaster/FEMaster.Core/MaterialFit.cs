@@ -57,8 +57,13 @@ namespace FEMaster.Core
             }
             double whole = best.Shares.Sum();
             var terms = best.Times.Select((time, i) => new PronyTerm(Short(best.Shares[i + 1] / whole), Short(time))).Where(t => t.Share > 1e-5).ToArray();
-            // the viscosity is meant at the reference temperature too
+            // the strength and the viscosity are meant at the reference temperature too
             var law = material.Plasticity;
+            if (law.Softening > 0)
+            {
+                double left = material.StrengthLeft(reference);
+                law = law with { YieldStress = Short(law.YieldStress * left), Hardening = Short(law.Hardening * left), Cohesion = Short(law.Cohesion * left) };
+            }
             if (law.Viscosity > 0) law = law with { Viscosity = Short(law.Viscosity * material.Thermal.Shift(reference)) };
             var fitted = material with { YoungModulus = Short(whole), Relaxation = terms, Thermal = thermal, Plasticity = law };
             var computed = tests.Select(t => Modulus(fitted, t.Temperature, t.Frequency).Size).ToArray();
@@ -142,10 +147,10 @@ namespace FEMaster.Core
                 b[k] = (q - (findsSlope ? 0 : slope * t.Confinement) - (findsRate ? 0 : viscosity * t.Rate)) / q;
             }
             var x = NotNegative(a, b);
-            double strength = x[0];
+            double strength = x[0], left = material.StrengthLeft(temperature);
             if (findsSlope) slope = x[1];
             if (findsRate) viscosity = x[^1];
-            var fitted = With(material, strength, slope, viscosity / shift, isMetal);
+            var fitted = With(material, strength / left, slope, viscosity / shift, isMetal);
             var computed = tests.Select(t => t.Confinement + strength + viscosity * t.Rate + slope * t.Confinement).ToArray();
             return new MaterialFit(fitted, computed, tests.Select((t, i) => Math.Abs(computed[i] / t.Stress - 1)).Average());
         }
@@ -164,7 +169,7 @@ namespace FEMaster.Core
             bool isMetal = law.YieldStress > 0;
             int kinds = tests.Select(t => (t.Confinement, t.Stress)).Distinct().Count();
             bool findsSlope = !isMetal && kinds > 2 && tests.Any(t => t.Confinement != tests[0].Confinement);
-            double given = isMetal ? 0 : Slope(law.Friction), shift = material.Thermal.Shift(temperature);
+            double given = isMetal ? 0 : Slope(law.Friction), shift = material.Thermal.Shift(temperature), left = material.StrengthLeft(temperature);
             if (kinds == 1 && !law.IsSet) throw new InvalidOperationException("Give the cohesion or yield stress first, or tests at two stresses.");
 
             // the pulse as the solver sees it
@@ -185,7 +190,7 @@ namespace FEMaster.Core
             double Best(double slope)
             {
                 double highest = Highest(slope);
-                return kinds == 1 ? isMetal ? law.YieldStress : Strength(law) : Lowest(s => Error(s, slope), highest * 1e-4, highest * 0.999);
+                return kinds == 1 ? left * (isMetal ? law.YieldStress : Strength(law)) : Lowest(s => Error(s, slope), highest * 1e-4, highest * 0.999);
             }
 
             double steepest = tests.Where(t => t.Confinement > 0).Select(t => (t.Stress - t.Confinement) / t.Confinement).DefaultIfEmpty(1).Min();
@@ -195,7 +200,7 @@ namespace FEMaster.Core
             if (!(strengthFound < Highest(found))) throw new InvalidOperationException("With this strength the material could bear these stresses without yielding. Lower it, or add tests at another stress.");
             double flow = Viscosity(strengthFound, found);
             var computed = tests.Select(t => Over(t, strengthFound, found) / flow).ToArray();
-            return new MaterialFit(With(material, strengthFound, found, flow / shift, isMetal), computed, tests.Select((t, i) => Math.Abs(computed[i] / t.Rate - 1)).Average());
+            return new MaterialFit(With(material, strengthFound / left, found, flow / shift, isMetal), computed, tests.Select((t, i) => Math.Abs(computed[i] / t.Rate - 1)).Average());
         }
 
         private static void Check(IReadOnlyList<StrengthTest> tests, int least)
@@ -227,7 +232,7 @@ namespace FEMaster.Core
             double angle = Math.Asin(slope / (2 + slope));
             var law = isMetal ? new Plasticity(Short(strength), Viscosity: Short(viscosity))
                 : new Plasticity(0, 0, Short(strength * (1 - Math.Sin(angle)) / (2 * Math.Cos(angle))), Short(angle * 180 / Math.PI), 0, Short(viscosity / Uniaxial(slope)));
-            return material with { Plasticity = law };
+            return material with { Plasticity = law with { Softening = material.Plasticity.Softening } };
         }
 
         private static double Short(double value) => double.Parse(value.ToString("G6", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);

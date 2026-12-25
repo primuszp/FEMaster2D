@@ -12,6 +12,9 @@ namespace FEMaster.Core
 
         public Plasticity Plasticity { get; init; }
 
+        /// <summary>By how much yield stress and cohesion are multiplied at a temperature.</summary>
+        internal double StrengthLeft(double temperature) => Math.Exp(-Plasticity.Softening * (temperature - Thermal.Reference));
+
         /// <summary>Mass per volume, for weight and rotation.</summary>
         public double Density { get; init; }
 

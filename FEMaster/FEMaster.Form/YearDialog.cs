@@ -23,6 +23,8 @@ namespace FEMaster.Form
         private readonly Model model;
         private readonly DataGridView grid = Theme.Grid("Months");
         private readonly TextBox traffic, hottest, speed, growth, fatigueTemperature, stiffness, exponent, limit;
+        private readonly CheckBox vehicles;
+        private WeatherDialog weather; // keeps its entries
         private readonly ComboBox show;
         private readonly Chart chart = new Chart { Dock = DockStyle.Fill };
         private readonly Label result;
@@ -69,6 +71,11 @@ namespace FEMaster.Form
             stiffness = Field("Fatigue: exponent k3 of the stiffness", start.FatigueStiffness);
             exponent = Field("Rut: exponent b of the wheels", start.RutExponent);
             limit = Field("Rut: depth that is allowed", start.RutLimit);
+            bool canRoll = model.Traffic != null && Pavement.Of(model)?.Type == ProblemTypes.Axisymmetric;
+            vehicles = new CheckBox { Text = "The vehicles of Analyse > Vehicles pass, not single wheels" + (canRoll ? "" : " (none given)"), AutoSize = true, Enabled = canRoll };
+            vehicles.CheckedChanged += (s, e) => Clear();
+            fields.Controls.Add(vehicles);
+            fields.SetColumnSpan(vehicles, 2);
 
             var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -88,7 +95,7 @@ namespace FEMaster.Form
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            right.Controls.Add(CurvesDialog.Row(run, save, show));
+            right.Controls.Add(CurvesDialog.Row(run, save, CurvesDialog.Tool("Weather...", AskWeather), show));
             right.Controls.Add(chart);
             right.Controls.Add(result);
 
@@ -105,7 +112,8 @@ namespace FEMaster.Form
                 AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(3, 8, 3, 0),
                 Text = "Temperatures are those of the surface, which the sun makes warmer than the air. Wheels: passes in one track, all like the load of the model.\n"
                     + "Relaxation, viscosity, heat conductivity and heat capacity must be given in seconds. The fatigue constants k1 and k2 are in the panel of the model, under Pavement life.\n"
-                    + "Ground stiffness: share of the modulus of the lowest layer. The 12 rows of 4 numbers can be pasted from a spreadsheet."
+                    + "Ground stiffness: share of the modulus of the lowest layer. The 12 rows of 4 numbers can be pasted from a spreadsheet.\n"
+                    + "Weather: finds the temperature and swing of the chosen month from air, sun and wind. With vehicles, the wheels of the months only tell how the traffic changes over the year."
             };
             all.Controls.Add(help, 0, 1);
             all.SetColumnSpan(help, 2);
@@ -128,7 +136,6 @@ namespace FEMaster.Form
 
         private static string Write(double v) => v.ToString("R", CultureInfo.CurrentCulture);
 
-        // Wheels that are being followed come to their end first, which takes some seconds.
         private void Stop()
         {
             if (running == null) return;
@@ -146,6 +153,24 @@ namespace FEMaster.Form
         }
 
         private void Tell(string text, Color color) => (result.Text, result.ForeColor) = (text, color);
+
+        // The surface of the chosen month, from a day of its weather.
+        private void AskWeather()
+        {
+            weather ??= new WeatherDialog();
+            if (weather.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                var (mean, swing, hour) = PavementYear.SurfaceOf(model, weather.Curve, weather.Exchange);
+                var cells = grid.Rows[grid.CurrentRow?.Index ?? 0].Cells;
+                (cells[1].Value, cells[2].Value) = (Write(Math.Round(mean, 1)), Write(Math.Round(swing, 1)));
+                hottest.Text = Write(Math.Round(hour, 1));
+            }
+            catch (InvalidOperationException e)
+            {
+                Tell(e.Message, Theme.Load);
+            }
+        }
 
         private void Paste(string text)
         {
@@ -210,11 +235,12 @@ namespace FEMaster.Form
             Clear();
             var mine = running = new CancellationTokenSource();
             run.Text = "Stop";
-            Tell("Running. This takes about a minute if the asphalt can yield, otherwise a few seconds.", Theme.Text);
+            var traffic = vehicles.Checked ? model.Traffic : null;
+            Tell($"Running. This takes about {(traffic == null ? "a minute" : "four minutes")} if the asphalt can yield, otherwise less.", Theme.Text);
             var progress = new Progress<(int Done, int All)>(p => { if (!mine.IsCancellationRequested && results == null) Tell($"Running: {p.Done} of {p.All}", Theme.Text); });
             try
             {
-                var found = await Task.Run(() => year.Run(model, (done, all) => ((IProgress<(int, int)>)progress).Report((done, all)), mine.Token));
+                var found = await Task.Run(() => year.Run(model, (done, all) => ((IProgress<(int, int)>)progress).Report((done, all)), mine.Token, traffic));
                 if (mine.IsCancellationRequested) return;
                 (computed, results) = (year, found);
                 ShowResults();
@@ -261,6 +287,9 @@ namespace FEMaster.Form
             if (!double.IsNaN(ground)) lines.Add($"Ground: {Years(year.Life(ground))}; at a constant temperature {Years(year.Life(r.Constant.SubgradeDamage))}");
             if (!double.IsNaN(rut)) lines.Add($"Rut: {year.Rut(rut):G3} after a year, {year.Rut(rut * year.Traffics(10)):G3} after 10, {year.RutLimit:G4} after {Years(year.RutLife(rut))}; at a constant temperature {year.Rut(year.RutShare(r.Constant)):G3} after a year");
             else lines.Add("No rut: no layer has a strength (cohesion or yield stress).");
+            foreach (var v in r.Vehicles.OrderByDescending(v => double.IsNaN(v.Rut) ? v.Asphalt : v.Rut).Take(3))
+                lines.Add($"{v.Name}: " + string.Join(", ", new[] { (v.Asphalt, "asphalt fatigue"), (v.Ground, "ground damage"), (v.Rut, "rut") }.Where(x => !double.IsNaN(x.Item1)).Select(x => $"{100 * x.Item1:F0} % of the {x.Item2}")));
+            if (!double.IsNaN(rut) && PavementYear.RutIsBelow(model)) lines.Add("The asphalt has a friction angle: pressed by the wheel it hardly flows near the hot surface, so the hours of the rut are not reliable. A yield stress shows them.");
             if (double.IsNaN(asphalt) || double.IsNaN(ground)) lines.Add("Give k1 and k2 under Pavement life for the life of the asphalt and of the ground.");
             if (!model.Materials.Any(m => m.Thermal.C1 != 0 && (m.Relaxation.Length > 0 || m.Plasticity.Viscosity > 0)))
                 lines.Add("The temperature changes nothing here: the asphalt needs relaxation terms and WLF constants (Edit > Fit Material to Tests).");

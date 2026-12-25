@@ -163,6 +163,8 @@ namespace FEMaster.Core
                     model.Year = new PavementYear(values.Take(48).Chunk(4).Select(m => new PavementMonth(m[0], m[1], m[2], m[3])).ToArray(), values.Skip(48).ToArray(), Of(1), Of(2), Of(3), Of(4), Of(5), Of(6), Of(7));
                 }
                 else if (parts.Length == 3 && parts[0] == "vehicles") model.Traffic = new VehicleTraffic(Array.Empty<Vehicle>(), Number(parts[1]), Number(parts[2]));
+                else if (parts.Length > 5 && parts[0] == "vehicles")
+                    model.Traffic = new VehicleTraffic(Array.Empty<Vehicle>(), Number(parts[1]), Number(parts[2])) { RutExponent = Number(parts[3]), RutLimit = Number(parts[4]), Shares = parts.Skip(5).Select(Number).ToArray() };
                 else if (parts[0] == "vehicle" && model.Traffic != null && Array.IndexOf(parts, "name") is >= 6 and var end && end % 3 == 0)
                 {
                     var axles = parts.Take(end).Skip(3).Select(Number).Chunk(3).Select(a => new Axle(a[0], a[1], a[2])).ToArray();
@@ -182,9 +184,9 @@ namespace FEMaster.Core
                     double value = Number(parts[2]);
                     details.Add((Count(parts[1]), m => parts[0] switch { "bond" => m with { Bond = value }, "friction" => m with { Friction = value }, "gap" => m with { Gap = value }, _ => m with { Density = value } }));
                 }
-                else if (parts.Length is 7 or 8 && parts[0] == "yield")
+                else if (parts.Length is >= 7 and <= 9 && parts[0] == "yield")
                 {
-                    var values = new Plasticity(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]), parts.Length > 7 ? Number(parts[7]) : 0);
+                    var values = new Plasticity(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]), parts.Length > 7 ? Number(parts[7]) : 0, parts.Length > 8 ? Number(parts[8]) : 0);
                     details.Add((Count(parts[1]), m => m with { Plasticity = values }));
                 }
                 else if (parts.Length == 3 && parts[0] == "body") (model.Gravity, model.Rotation) = (Number(parts[1]), Number(parts[2]));
@@ -238,7 +240,7 @@ namespace FEMaster.Core
                     .Concat(year.Months.SelectMany(m => new[] { m.Temperature, m.Swing, m.Wheels, m.Ground })).Concat(year.Traffic).Select(v => v.ToString("R", CultureInfo.InvariantCulture))));
             if (Traffic is { } traffic)
             {
-                Line($"{Directive}vehicles {traffic.FatigueTemperature:R} {traffic.FatigueStiffness:R}");
+                writer.WriteLine($"{Directive}vehicles " + string.Join(" ", new[] { traffic.FatigueTemperature, traffic.FatigueStiffness, traffic.RutExponent, traffic.RutLimit }.Concat(traffic.Shares).Select(v => v.ToString("R", CultureInfo.InvariantCulture))));
                 foreach (var v in traffic.Vehicles)
                     writer.WriteLine(FormattableString.Invariant($"{Directive}vehicle {v.PerDay:R} {v.Speed:R} ")
                         + string.Join(" ", v.Axles.Select(a => FormattableString.Invariant($"{a.Position:R} {a.Load:R} {a.Twin:R}"))) + " name " + v.Name.ReplaceLineEndings(" "));
@@ -265,7 +267,7 @@ namespace FEMaster.Core
                 if (m.Friction != null) Line($"{Directive}friction {material} {m.Friction:R}");
                 if (m.Gap != 0) Line($"{Directive}gap {material} {m.Gap:R}");
                 if (m.Density != 0) Line($"{Directive}density {material} {m.Density:R}");
-                if (m.Plasticity is var p && p != default) Line($"{Directive}yield {material} {p.YieldStress:R} {p.Hardening:R} {p.Cohesion:R} {p.Friction:R} {p.Dilation:R} {p.Viscosity:R}");
+                if (m.Plasticity is var p && p != default) Line($"{Directive}yield {material} {p.YieldStress:R} {p.Hardening:R} {p.Cohesion:R} {p.Friction:R} {p.Dilation:R} {p.Viscosity:R} {p.Softening:R}");
                 material++;
             }
             material = 0;

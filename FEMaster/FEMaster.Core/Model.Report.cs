@@ -26,7 +26,7 @@ namespace FEMaster.Core
             {
                 if (materials[i].Plasticity is not { IsSet: true } law) continue;
                 string name = i == 0 ? "Material" : i <= Layers.Length ? $"Material below y = {Layers[i - 1].Top}" : $"Material in outline {Regions[i - 1 - Layers.Length].Contour + 1}";
-                sb.AppendLine(name + (law.YieldStress > 0 ? $" yields at {law.YieldStress}, hardening {law.Hardening}" : $" yields: cohesion {law.Cohesion}, friction angle {law.Friction}, dilation angle {law.Dilation}") + (law.Viscosity > 0 ? $", viscosity {law.Viscosity}" : ""));
+                sb.AppendLine(name + (law.YieldStress > 0 ? $" yields at {law.YieldStress}, hardening {law.Hardening}" : $" yields: cohesion {law.Cohesion}, friction angle {law.Friction}, dilation angle {law.Dilation}") + (law.Viscosity > 0 ? $", viscosity {law.Viscosity}" : "") + (law.Softening > 0 ? $", falls by exp(-{law.Softening} x degrees above {materials[i].Thermal.Reference})" : ""));
             }
             if (Failure != null) sb.AppendLine(Failure);
             if (Split != null) sb.AppendLine($"Largest movement between the sides of a border: {Split.Origins.Distinct().Max(SlipAt)}");

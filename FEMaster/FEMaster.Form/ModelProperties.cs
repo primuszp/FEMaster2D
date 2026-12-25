@@ -40,6 +40,8 @@ namespace FEMaster.Form
         internal const string DilationHelp = "Soils and concrete: how much the material swells while it is sheared, in degrees, from 0 to the friction angle.";
         internal const string ViscosityHelp = "How slowly the material yields: the stress above its limit for a plastic strain rate of 1 per unit of time, in MPa s for example (Perzyna). The WLF constants change it with temperature. 0 = yields at once.";
 
+        internal const string SofteningHelp = "How fast heat takes the strength away: yield stress, hardening and cohesion are multiplied by exp(-softening x degrees above the reference temperature), which is under Temperature. Asphalt between 40 and 60 degrees Celsius: about 0.03. 0 = the strength is the same at every temperature.";
+
         [Category(Groups.Yielding), DisplayName("Yield stress"), Description(YieldHelp)]
         public double YieldStress { get => Material.Plasticity.YieldStress; set => Material = Material with { Plasticity = Material.Plasticity with { YieldStress = value } }; }
 
@@ -57,6 +59,9 @@ namespace FEMaster.Form
 
         [Category(Groups.Yielding), DisplayName("Viscosity"), Description(ViscosityHelp)]
         public double Viscosity { get => Material.Plasticity.Viscosity; set => Material = Material with { Plasticity = Material.Plasticity with { Viscosity = value } }; }
+
+        [Category(Groups.Yielding), DisplayName("Softening by heat"), Description(SofteningHelp)]
+        public double Softening { get => Material.Plasticity.Softening; set => Material = Material with { Plasticity = Material.Plasticity with { Softening = value } }; }
 
         [Category(Groups.Temperature), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
         public double Conductivity { get => Material.Thermal.Conductivity; set => Material = Material with { Thermal = Material.Thermal with { Conductivity = value } }; }
@@ -177,7 +182,7 @@ namespace FEMaster.Form
         public LayerRow[] Layers
         {
             get => Model.Layers.Select(l => new LayerRow { Top = l.Top, YoungModulus = l.YoungModulus, PoissonRatio = l.PoissonRatio, MeshSize = l.MeshSize, Bond = l.Bond, BorderFriction = l.Friction, Gap = l.Gap, Density = l.Density,
-                YieldStress = l.Plasticity.YieldStress, Hardening = l.Plasticity.Hardening, Cohesion = l.Plasticity.Cohesion, Friction = l.Plasticity.Friction, Dilation = l.Plasticity.Dilation, Viscosity = l.Plasticity.Viscosity, Relaxation = RelaxationRow.From(l.Relaxation),
+                YieldStress = l.Plasticity.YieldStress, Hardening = l.Plasticity.Hardening, Cohesion = l.Plasticity.Cohesion, Friction = l.Plasticity.Friction, Dilation = l.Plasticity.Dilation, Viscosity = l.Plasticity.Viscosity, Softening = l.Plasticity.Softening, Relaxation = RelaxationRow.From(l.Relaxation),
                 Conductivity = l.Thermal.Conductivity, Capacity = l.Thermal.Capacity, Expansion = l.Thermal.Expansion,
                 C1 = l.Thermal.C1, C2 = l.Thermal.C2, Reference = l.Thermal.Reference }).ToArray();
             set => EditMesh(m => m.Layers = value.Select(r => new Layer(r.Top, r.YoungModulus, r.PoissonRatio, r.MeshSize)
@@ -186,7 +191,7 @@ namespace FEMaster.Form
                 Friction = r.BorderFriction,
                 Gap = r.Gap,
                 Density = r.Density,
-                Plasticity = new Plasticity(r.YieldStress, r.Hardening, r.Cohesion, r.Friction, r.Dilation, r.Viscosity),
+                Plasticity = new Plasticity(r.YieldStress, r.Hardening, r.Cohesion, r.Friction, r.Dilation, r.Viscosity, r.Softening),
                 Relaxation = RelaxationRow.ToTerms(r.Relaxation),
                 Thermal = new Thermal(r.Conductivity, r.Capacity, r.Expansion, r.C1, r.C2, r.Reference)
             }).ToArray());
@@ -304,6 +309,9 @@ namespace FEMaster.Form
 
         [Category(Groups.Yielding), DisplayName("Viscosity"), Description(MaterialProperties.ViscosityHelp)]
         public double Viscosity { get; set; }
+
+        [Category(Groups.Yielding), DisplayName("Softening by heat"), Description(MaterialProperties.SofteningHelp)]
+        public double Softening { get; set; }
 
         [Category(Groups.Temperature), DisplayName("Conductivity"), Description("Heat conductivity; needed if an edge has a temperature.")]
         public double Conductivity { get; set; }

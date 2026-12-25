@@ -109,15 +109,114 @@ namespace FEMaster.Tests
             Assert.InRange(late.Distances[Array.IndexOf(late.Across, late.Across.Max())], 10, 150);
         }
 
+        private static readonly PronyTerm[] Terms = { new PronyTerm(0.3, 0.001), new PronyTerm(0.3, 0.05), new PronyTerm(0.3, 2) };
+
+        // Asphalt that yields and grows soft in the heat, under a sunny day.
+        private static Model WarmRoad()
+        {
+            var asphalt = new Material(15000, 0.35) { Relaxation = Terms, Thermal = new Thermal(1.5, 2, 0, 12, 120, 20), Plasticity = new Plasticity(0, 0, 0.25, 30, 0, 200, 0.03) };
+            var stone = new Thermal(1.5, 2, 0, 0, 0, 0);
+            var m = new Model();
+            new Pavement(new[] { new PavementLayer(150, asphalt), new PavementLayer(300, new Material(300, 0.35) { Thermal = stone }), new PavementLayer(0, new Material(60, 0.4) { Thermal = stone }) }, Pressure, Radius).ApplyTo(m);
+            (m.AsphaltFatigue, m.SubgradeFatigue) = (new FatigueLaw(1e-14, 5), new FatigueLaw(1e-9, 4));
+            var (curve, exchange) = Weather.OnSurface(Weather.ClearDay(17, 33, 5, 20, 900), 0.9, 2, 15);
+            m.Curves = new[] { curve };
+            m.Conditions = m.Conditions.Append(new Condition(ConditionKind.HeatExchange, 0, 2, 2, 0, exchange / 1000) { Curve = 1 }).ToArray();
+            (m.InitialTemperature, m.IsWarmedUp) = (20, true);
+            return m;
+        }
+
+        [Fact]
+        public void TheDayIsThatOfTheModel()
+        {
+            var m = WarmRoad();
+            var (depths, hourly) = VehicleTraffic.Day(m);
+            // the same day in the analysis of the model, without a load
+            m.Conditions = m.Conditions.Where(c => c.Kind != ConditionKind.Pressure).Append(new Condition(ConditionKind.Pressure, 0, 3, 1, 1e-6, 0)).ToArray();
+            m.SetMaterial(0, m.ProjectMaterial with { Plasticity = default, Relaxation = Array.Empty<PronyTerm>() });
+            m.AnalysisTime = 86400;
+            m.Analyse();
+            foreach (double depth in new[] { 0.0, 150 })
+            {
+                int node = Enumerable.Range(0, m.NodesNo).Single(i => m.Nodes[i].X == 0 && m.Nodes[i].Y == -depth), d = Array.FindIndex(depths, z => Math.Abs(z - depth) < 1e-6);
+                for (int hour = 0; hour < 24; hour++)
+                {
+                    var at = m.TimeSteps.Where(s => s.Time >= hour * 3600 && s.Time <= (hour + 1) * 3600).Select(s => s.Temperatures[node]).ToArray();
+                    Assert.InRange(hourly[hour][d], at.Min() - 0.3, at.Max() + 0.3);
+                }
+            }
+            // as a wave for the months of a year
+            var (mean, swing, hottest) = PavementYear.SurfaceOf(m, m.Curves[0], m.Conditions.Single(c => c.Kind == ConditionKind.HeatExchange).Y);
+            Assert.Equal(hourly.Average(h => h[0]), mean, 6);
+            Assert.InRange(swing, 0.7 * (hourly.Max(h => h[0]) - mean), hourly.Max(h => h[0]) - mean);
+            Assert.InRange(hottest, 12, 16);
+            Assert.True(PavementYear.RutIsBelow(WarmRoad()));
+
+            var traffic = new VehicleTraffic(new[] { Truck(1000, (0, Load, 0)) }, 20, 0) { Shares = new double[] { 0, 1, 3 } };
+            var hours = traffic.Hours(hourly);
+            Assert.Equal(1, hours.Sum(h => h.Days), 9);
+            Assert.Equal((0, 0.25 / 8, 0.75 / 8), (hours[7].Days, hours[8].Days, hours[23].Days));
+
+            m.Curves = new[] { m.Curves[0] with { Period = 0 } };
+            Assert.Throws<InvalidOperationException>(() => VehicleTraffic.Day(m));
+        }
+
+        [Fact]
+        public void HeatHeavyWheelsAndMoreAxlesMakeTheRut()
+        {
+            var m = WarmRoad();
+            RoadState At(double temperature, double days) => new RoadState(new[] { temperature }, days);
+            var traffic = new VehicleTraffic(new[] { Truck(16667, (0, Load, 0)), Truck(16667, (0, 1.4 * Load, 0)), Truck(16667, (0, Load, 0), (1300, 1.4 * Load, 0)), Truck(16667, (0, 2 * Load, 340)) }, 20, 0);
+            var states = traffic.Run(m, new[] { 0.0 }, new[] { At(20, 0.7), At(45, 0.3) }, true);
+            foreach (var s in states)
+            {
+                var p = s.Passes;
+                Near(1, p[0].RutWheels, 1e-6);
+                Assert.Equal(p[0].Settlement, p[3].Settlement, 9); // one wheel of a pair
+                Assert.True(p[1].Settlement > 1.15 * p[0].Settlement);
+                Assert.InRange(p[2].Settlement, 1.02 * p[1].Settlement, 1.05 * (p[0].Settlement + p[1].Settlement));
+            }
+            Assert.All(states[1].Passes.Zip(states[0].Passes), p => Assert.True(p.First.Settlement > 1.2 * p.Second.Settlement));
+
+            Assert.True(double.IsNaN(traffic.Run(Road(), new[] { 0.0 }, new[] { At(20, 1) }, true)[0].Passes[0].Settlement));
+        }
+
+        [Fact]
+        public void AYearOfVehiclesLikeTheWheelIsTheYearOfTheWheel()
+        {
+            var m = WarmRoad();
+            // without creep only the strength follows the temperature, which is much faster
+            m.SetMaterial(0, new Material(5000, 0.35) { Thermal = m.Materials[0].Thermal, Plasticity = new Plasticity(0.9, Softening: 0.03) });
+            var year = new PavementYear(Enumerable.Range(0, 12).Select(i => new PavementMonth(20 - 14 * Math.Cos(Math.PI * i / 6), 8, 500)).ToArray(), new[] { 1.0 }, 14, 16667, 0, 20, 0, 0.5, 10);
+            var truck = new Vehicle("Wheel", 400, 16667, new[] { new Axle(0, Load, 0) });
+            var wheel = year.Run(m);
+            var both = year.Run(m, traffic: new VehicleTraffic(new[] { truck, truck with { PerDay = 100, Axles = new[] { new Axle(0, 1.3 * Load, 0) } }, truck with { PerDay = 0, Axles = new[] { new Axle(0, 1.3 * Load, 0) } } }, 0, 9));
+            Assert.Equal(500 * 365, both.States.Sum(s => s.Wheels), 3);
+            Assert.Equal(1, both.Vehicles.Sum(v => v.Rut), 6);
+            Assert.Equal(1, both.Vehicles.Sum(v => v.Asphalt), 6);
+            Assert.Equal((0, 0, 0), (both.Vehicles[2].Asphalt, both.Vehicles[2].Ground, both.Vehicles[2].Rut));
+            Assert.True(both.Vehicles[1].Rut > 0.3 && both.Vehicles[1].Asphalt < both.Vehicles[0].Asphalt);
+
+            var same = year.Run(m, traffic: new VehicleTraffic(new[] { truck with { PerDay = 7 } }, 0, 9));
+            foreach (var (a, b) in wheel.States.Append(wheel.Constant).Zip(same.States.Append(same.Constant)))
+            {
+                Assert.Equal((a.Month, a.Part), (b.Month, b.Part));
+                Assert.InRange(b.Settlement - a.Settlement, -0.01 * a.Settlement - 1e-4, 0.01 * a.Settlement + 1e-4); // close to the strength the mesh is felt
+                Assert.InRange(b.AsphaltStrain / a.AsphaltStrain, 0.95, 1.2); // it rolls, instead of a pulse
+            }
+        }
+
         [Fact]
         public void VehiclesAreSavedAndWrongOnesRefused()
         {
             var m = Road();
-            m.Traffic = new VehicleTraffic(new[] { Truck(16667, (0, 30000.5, 0), (3600, 55000, 330)) with { Name = "Truck with 2 axles" }, Truck(20000, (0, 7000, 0)) }, 10, 2.5);
+            m.Traffic = new VehicleTraffic(new[] { Truck(16667, (0, 30000.5, 0), (3600, 55000, 330)) with { Name = "Truck with 2 axles" }, Truck(20000, (0, 7000, 0)) }, 10, 2.5) { RutExponent = 0.4, RutLimit = 12, Shares = new double[] { 1, 2.5 } };
             var text = new StringWriter();
             m.Write(text);
             var back = Model.Load(new MemoryStream(Encoding.UTF8.GetBytes(text.ToString())), e => throw e).Traffic;
             Assert.Equal((10, 2.5, 2), (back.FatigueTemperature, back.FatigueStiffness, back.Vehicles.Length));
+            Assert.Equal((0.4, 12), (back.RutExponent, back.RutLimit));
+            Assert.Equal(new[] { 1, 2.5 }, back.Shares);
             foreach (var (a, b) in m.Traffic.Vehicles.Zip(back.Vehicles))
             {
                 Assert.Equal(a.Axles, b.Axles);

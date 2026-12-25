@@ -12,15 +12,16 @@ namespace FEMaster.Core
     /// <param name="Friction">Friction angle in degrees.</param>
     /// <param name="Dilation">Dilation angle in degrees: how much the material swells when it is sheared; 0 = keeps its volume.</param>
     /// <param name="Viscosity">Von Mises stress above the limit for a plastic strain rate of 1 (Perzyna's model with a linear law); 0 = flows at once.</param>
-    public readonly record struct Plasticity(double YieldStress, double Hardening = 0, double Cohesion = 0, double Friction = 0, double Dilation = 0, double Viscosity = 0)
+    /// <param name="Softening">How fast yield stress, hardening and cohesion fall with the temperature: they are multiplied by exp(-Softening (T - <see cref="Thermal.Reference"/>)).</param>
+    public readonly record struct Plasticity(double YieldStress, double Hardening = 0, double Cohesion = 0, double Friction = 0, double Dilation = 0, double Viscosity = 0, double Softening = 0)
     {
         public bool IsSet => YieldStress != 0 || Cohesion != 0 || Friction != 0;
 
         internal void Validate(Material material, ProblemTypes type)
         {
             if (this == default) return;
-            if (!(YieldStress >= 0 && Hardening >= 0 && Cohesion >= 0 && Friction >= 0 && Dilation >= 0 && Viscosity >= 0) || !double.IsFinite(YieldStress + Hardening + Cohesion + Viscosity))
-                throw new InvalidOperationException("Yield stress, hardening, cohesion, friction angle, dilation angle and viscosity cannot be negative.");
+            if (!(YieldStress >= 0 && Hardening >= 0 && Cohesion >= 0 && Friction >= 0 && Dilation >= 0 && Viscosity >= 0 && Softening >= 0) || !double.IsFinite(YieldStress + Hardening + Cohesion + Viscosity + Softening))
+                throw new InvalidOperationException("Yield stress, hardening, cohesion, friction angle, dilation angle, viscosity and softening cannot be negative.");
             if (!(Friction < 90)) throw new InvalidOperationException("The friction angle must be below 90 degrees.");
             if (!(Dilation <= Friction)) throw new InvalidOperationException("The dilation angle cannot be larger than the friction angle.");
             if (YieldStress > 0 && (Cohesion > 0 || Friction > 0))
@@ -45,6 +46,9 @@ namespace FEMaster.Core
         /// <summary>Share of the elastic stiffness that is left; the stresses are given as if it were all there, so divided by this.</summary>
         public double Left { get; init; }
 
+        /// <summary>Share of the strength that is left at the temperature.</summary>
+        public double Weaker { get; init; }
+
         /// <summary>By how much the limit may be passed for a unit of plastic flow in this step; infinite if there is no time to flow.</summary>
         public double Resistance { get; init; }
 
@@ -53,7 +57,7 @@ namespace FEMaster.Core
 
         public YieldLaw(Material m, ProblemTypes type)
         {
-            Left = 1;
+            Left = Weaker = 1;
             planeStress = type == ProblemTypes.PlaneStress;
             g = m.YoungModulus / (2 * (1 + m.PoissonRatio));
             bulk = m.YoungModulus / (3 * (1 - 2 * m.PoissonRatio));
@@ -123,7 +127,7 @@ namespace FEMaster.Core
         public bool IsBeyond(ReadOnlySpan<double> s, double length)
         {
             double p = (s[0] + s[1] + s[3]) / 3, x = s[0] - p, y = s[1] - p, z = s[3] - p;
-            return Math.Sqrt((x * x + y * y + z * z) / 2 + s[2] * s[2]) + eta * p > strength + growth * length;
+            return Math.Sqrt((x * x + y * y + z * z) / 2 + s[2] * s[2]) + eta * p > (strength + growth * length) * Weaker;
         }
 
         private static void Condense(Span<double> d)
@@ -140,7 +144,7 @@ namespace FEMaster.Core
             double volume = s[0] + s[1] + s[3], p = bulk * volume;
             for (int i = 0; i < 4; i++) s[i] = i == 2 ? g * s[i] : 2 * g * (s[i] - volume / 3);
             double size = Math.Sqrt((s[0] * s[0] + s[1] * s[1] + s[3] * s[3]) / 2 + s[2] * s[2]);
-            double limit = (strength + growth * plastic[4]) / Left, over = size + eta * p - limit;
+            double limit = (strength + growth * plastic[4]) * Weaker / Left, over = size + eta * p - limit;
 
             if (!(over > 1e-13 * (size + limit)) || double.IsInfinity(Resistance))
             {
@@ -150,7 +154,7 @@ namespace FEMaster.Core
                 return false;
             }
 
-            double stiffness = g + bulk * eta * swell + growth / Left / Math.Sqrt(3) + Resistance, flow = over / stiffness;
+            double stiffness = g + bulk * eta * swell + growth * Weaker / Left / Math.Sqrt(3) + Resistance, flow = over / stiffness;
             double left = 1 - g * flow / size, pressure = p - bulk * swell * flow;
             if (left < 0) // beyond the tip of the cone: pulled apart
             {
