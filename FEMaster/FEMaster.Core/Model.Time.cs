@@ -19,7 +19,7 @@ namespace FEMaster.Core
             Curves = curves.Select(c => c.Curve).ToArray();
         }
 
-        private bool HasMovingTemperature => Conditions.Any(c => c.Kind == ConditionKind.Temperature && c.Curve > 0);
+        private bool HasMovingTemperature => Conditions.Any(c => c.IsHeat && c.Curve > 0);
 
         private static readonly TimeCurve Always = new TimeCurve("", 0, new[] { (0.0, 1.0) });
 
@@ -31,8 +31,12 @@ namespace FEMaster.Core
             ? new TimeCurve("", 0, new[] { (0.0, 1.0), (LoadDuration, 1.0), (LoadDuration, 0.0) }) : Always;
 
         // Factor 0 is the temperature at the start and 1 the given one, so the zero of the scale does not matter.
-        private double TemperatureAt(Condition c, double time, bool after)
-            => InitialTemperature + (c.X - InitialTemperature) * (c.Curve > 0 ? Curves[c.Curve - 1] : Always).At(time, after);
+        private double TemperatureFor(Condition c, double factor)
+            => c.Kind == ConditionKind.HeatExchange ? c.X + (c.Curve > 0 ? factor : 0) : InitialTemperature + (c.X - InitialTemperature) * factor;
+
+        private double TemperatureAt(Condition c, double time, bool after) => TemperatureFor(c, HeatCurve(c).At(time, after));
+
+        private TimeCurve HeatCurve(Condition c) => c.Curve > 0 ? Curves[c.Curve - 1] : Always;
 
         // The end of a step. A step of length 0 is a sudden change.
         private readonly record struct Moment(double Time, double Step, bool IsCorner)
@@ -49,15 +53,14 @@ namespace FEMaster.Core
             var moments = new List<Moment> { new Moment(0, 0, true) };
             if (!IsTimeDependent) return moments;
 
-            var heated = Conditions.Where(c => c.Kind == ConditionKind.Temperature).ToList();
+            var heated = Conditions.Where(c => c.IsHeat).ToList();
             var curves = loadCurves.Select(LoadCurve).Concat(heated.Where(c => c.Curve > 0).Select(c => Curves[c.Curve - 1])).Distinct().ToList();
             var corners = new List<double> { 0 };
             foreach (double t in curves.SelectMany(c => c.Corners(AnalysisTime)).Append(AnalysisTime).OrderBy(t => t))
                 if (t - corners[^1] > 1e-11 * t) corners.Add(t);
 
             // nothing gets warmer than the start and the edges
-            double warmest = heated.SelectMany(c => (c.Curve > 0 ? Curves[c.Curve - 1] : Always).Points
-                .Select(p => InitialTemperature + (c.X - InitialTemperature) * p.Factor)).Append(InitialTemperature).Concat(GivenTemperatures ?? Array.Empty<double>()).Max();
+            double warmest = heated.SelectMany(c => HeatCurve(c).Points.Select(p => TemperatureFor(c, p.Factor))).Append(InitialTemperature).Concat(GivenTemperatures ?? Array.Empty<double>()).Max();
             double fastest = relaxation.SelectMany((terms, m) => terms.Select(t => t.Time * thermal[m].Shift(warmest)))
                 .Concat(Materials.Where(m => m.Plasticity.Viscosity > 0).Select(m => m.Plasticity.Viscosity / m.YoungModulus * m.Thermal.Shift(warmest)))
                 .DefaultIfEmpty(IsHeatingUp ? 0 : double.PositiveInfinity).Min();

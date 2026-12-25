@@ -212,7 +212,7 @@ namespace FEMaster.Core
             m.Layers = m.Layers.Select((l, i) => l with { Thermal = l.Thermal with { Expansion = 0 }, YoungModulus = l.YoungModulus * (i == m.Layers.Length - 1 ? ground : 1) }).ToArray();
             m.HasFewSteps = true;
             m.GivenTemperatures = m.Nodes.Select(p => At(depths, profile, -p.Y)).ToArray();
-            m.Conditions = m.Conditions.Where(c => c.Kind != ConditionKind.Temperature).Select(c => c.Kind == ConditionKind.Pressure ? c with { Curve = 1 } : c).ToArray();
+            m.Conditions = m.Conditions.Where(c => !c.IsHeat).Select(c => c.Kind == ConditionKind.Pressure ? c with { Curve = 1 } : c).ToArray();
             bool yields = m.Materials.Any(l => l.Plasticity.IsSet);
             var pulses = TimeCurve.Pulses("", PulseShape.Haversine, duration, new[] { 0.0 }, new[] { 1.0 }, 0);
             m.Curves = new[] { pulses };

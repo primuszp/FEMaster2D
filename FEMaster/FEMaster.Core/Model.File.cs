@@ -135,6 +135,7 @@ namespace FEMaster.Core
                 else if (parts.Length == 2 && parts[0] == "asphalt") model.AsphaltLayers = Count(parts[1]);
                 else if (parts.Length == 2 && parts[0] == "wheels") model.WheelSpacing = Number(parts[1]);
                 else if (parts.Length == 2 && parts[0] == "temperature") model.InitialTemperature = Number(parts[1]);
+                else if (parts.Length == 1 && parts[0] == "warmedup") model.IsWarmedUp = true;
                 else if (parts.Length == 8 && parts[0] == "thermal")
                 {
                     var values = new Thermal(Number(parts[2]), Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]), Number(parts[7]));
@@ -236,6 +237,7 @@ namespace FEMaster.Core
                 Line($"{Directive}region {r.Contour} {r.YoungModulus:R} {r.PoissonRatio:R} {r.MeshSize:R}");
             if (AnalysisTime != 0 || LoadDuration != 0) Line($"{Directive}time {AnalysisTime:R} {LoadDuration:R}");
             if (InitialTemperature != 0) Line($"{Directive}temperature {InitialTemperature:R}");
+            if (IsWarmedUp) writer.WriteLine(Directive + "warmedup");
             int material = 0; // 0 = project, then the layers from the top down, then the regions
             foreach (var t in Materials.Select(m => m.Thermal))
             {

@@ -13,6 +13,7 @@ namespace FEMaster.Form
         private string title = "";
         private IReadOnlyList<(double Time, double Value)> points = Array.Empty<(double, double)>();
         private IReadOnlyList<(double Time, double Value)> dots = Array.Empty<(double, double)>();
+        private IReadOnlyList<(string Name, IReadOnlyList<(double Time, double Value)> Points)> others = Array.Empty<(string, IReadOnlyList<(double, double)>)>();
         private bool isLog; // points and dots are then kept as powers of ten
         private double? marked, pointed;
 
@@ -26,10 +27,13 @@ namespace FEMaster.Form
 
         /// <param name="measured">Single values shown as dots.</param>
         /// <param name="logarithmic">Both axes; every number must then be above 0.</param>
-        public void Display(string text, IReadOnlyList<(double Time, double Value)> values, IReadOnlyList<(double Time, double Value)> measured = null, bool logarithmic = false)
+        /// <param name="others">Lines behind the main one, in the colors of the rainbow, with their names at the side. Not for logarithmic axes.</param>
+        public void Display(string text, IReadOnlyList<(double Time, double Value)> values, IReadOnlyList<(double Time, double Value)> measured = null, bool logarithmic = false,
+            IReadOnlyList<(string Name, IReadOnlyList<(double Time, double Value)> Points)> others = null)
         {
             IReadOnlyList<(double, double)> Place(IReadOnlyList<(double Time, double Value)> list) => logarithmic ? list.Select(p => (Math.Log10(p.Time), Math.Log10(p.Value))).ToArray() : list;
             (title, points, dots, isLog, pointed) = (text, Place(values), Place(measured ?? Array.Empty<(double, double)>()), logarithmic, null);
+            this.others = others ?? Array.Empty<(string, IReadOnlyList<(double, double)>)>();
             AccessibleName = text;
             Invalidate();
         }
@@ -81,7 +85,7 @@ namespace FEMaster.Form
             using (var dash = new Pen(Theme.Dim, unit) { DashStyle = DashStyle.Dash })
             {
                 g.DrawString(title, Font, text, 6 * unit, 2 * unit);
-                var numbers = points.Concat(dots).Where(p => !double.IsNaN(p.Value)).Select(p => p.Value).ToList();
+                var numbers = points.Concat(dots).Concat(others.SelectMany(o => o.Points)).Where(p => !double.IsNaN(p.Value)).Select(p => p.Value).ToList();
                 if (numbers.Count < 2) return;
 
                 double low = numbers.Min(), high = numbers.Max(), first = points[0].Time, last = points[^1].Time;
@@ -91,7 +95,7 @@ namespace FEMaster.Form
                 if (last == first) return;
 
                 float left = 12 * unit + Math.Max(g.MeasureString(top, Font).Width, g.MeasureString(bottom, Font).Width);
-                var area = RectangleF.FromLTRB(left, line + 8 * unit, Width - 10 * unit, Height - line - 4 * unit);
+                var area = RectangleF.FromLTRB(left, line + 8 * unit, Width - 10 * unit - (others.Count == 0 ? 0 : 24 * unit + others.Max(o => g.MeasureString(o.Name, Font).Width)), Height - line - 4 * unit);
                 if (area.Width < 10 || area.Height < 10) return;
                 float X(double t) => (float)(area.Left + (t - first) / (last - first) * area.Width);
                 float Y(double v) => (float)(area.Bottom - (v - low) / (high - low) * area.Height);
@@ -104,12 +108,20 @@ namespace FEMaster.Form
                 g.DrawString(end, Font, dim, area.Right - g.MeasureString(end, Font).Width, area.Bottom + 1);
 
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                for (int i = 0; i < points.Count; i++)
+                for (int i = 0; i < others.Count; i++)
                 {
-                    var part = points.Skip(i).TakeWhile(p => !double.IsNaN(p.Value)).Select(p => new PointF(X(p.Time), Y(p.Value))).ToArray();
-                    if (part.Length > 1) g.DrawLines(curve, part);
-                    i += part.Length;
+                    // blue, cyan, green, yellow, red
+                    double warm = others.Count > 1 ? 4.0 * i / (others.Count - 1) : 0;
+                    int Part(double middle) => (int)(70 + 175 * Math.Clamp(2 - Math.Abs(warm - middle), 0, 1));
+                    using (var pen = new Pen(Color.FromArgb(Part(4), Part(2), Part(0)), 1.6f * unit) { LineJoin = LineJoin.Round })
+                    {
+                        Draw(others[i].Points, pen);
+                        float y = area.Top + (i + 0.5f) * Math.Min(line, area.Height / others.Count);
+                        g.DrawLine(pen, area.Right + 6 * unit, y, area.Right + 20 * unit, y);
+                        g.DrawString(others[i].Name, Font, text, area.Right + 22 * unit, y - line / 2);
+                    }
                 }
+                Draw(points, curve);
                 foreach (var p in dots) g.FillEllipse(dot, X(p.Time) - 3 * unit, Y(p.Value) - 3 * unit, 6 * unit, 6 * unit);
                 if (marked is { } m) g.DrawLine(now, X(m), area.Top, X(m), area.Bottom);
                 if (pointed is not { } mouse || mouse < area.Left - 5 * unit || mouse > area.Right + 5 * unit) return;
@@ -123,6 +135,16 @@ namespace FEMaster.Form
                 foreach (double v in here) g.FillEllipse(text, X(at) - 3 * unit, Y(v) - 3 * unit, 6 * unit, 6 * unit);
                 string reading = $"{Label(at, "G5")}:   {(here.Length == 0 ? "-" : string.Join("  |  ", here.Select(v => Label(v, "G5"))))}";
                 g.DrawString(reading, Font, text, area.Right - g.MeasureString(reading, Font).Width, 2 * unit);
+
+                void Draw(IReadOnlyList<(double Time, double Value)> of, Pen pen)
+                {
+                    for (int i = 0; i < of.Count; i++)
+                    {
+                        var part = of.Skip(i).TakeWhile(p => !double.IsNaN(p.Value)).Select(p => new PointF(X(p.Time), Y(p.Value))).ToArray();
+                        if (part.Length > 1) g.DrawLines(pen, part);
+                        i += part.Length;
+                    }
+                }
             }
         }
     }

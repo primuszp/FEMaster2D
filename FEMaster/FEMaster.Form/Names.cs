@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using FEMaster.Core;
 
@@ -28,6 +29,21 @@ namespace FEMaster.Form
         public static string Material(int index, Model m)
             => index == 0 ? "project" : index <= m.Layers.Length ? $"layer {index}" : $"outline {m.Regions[index - m.Layers.Length - 1].Contour + 1}";
 
+        /// <summary>Air beside an edge; the curve of a day holds whole temperatures, so the 0 it is added to says nothing.</summary>
+        public static string AirOf(Condition c, Model m)
+        {
+            string curve = c.Curve > 0 ? m.Curves[c.Curve - 1].Name : "";
+            return $"Air {(curve == "" ? $"{c.X:G5}" : c.X == 0 ? curve : $"{c.X:G5} + {curve}")}, h = {c.Y:G4}";
+        }
+
+        /// <summary>A moment of the analysis, with the time of day if a curve repeats after whole days of 86400 seconds.</summary>
+        public static string Time(double t, Model m)
+        {
+            if (!m.Curves.Any(c => c.Period > 0 && c.Period % 86400 == 0)) return $"{t:G4}";
+            var clock = TimeSpan.FromSeconds(Math.Round(t));
+            return $"{(t >= 86400 ? $"day {clock.Days + 1}, " : "")}{clock:hh\\:mm}";
+        }
+
         public static string Of(ProblemTypes type) => type switch
         {
             ProblemTypes.PlaneStress => "Plane stress",
@@ -43,13 +59,14 @@ namespace FEMaster.Form
                 ConditionKind.Pressure => $"Pressure {c.X:G5}",
                 ConditionKind.Infinite => "Infinite",
                 ConditionKind.Temperature => $"Temperature {c.X:G5}",
+                ConditionKind.HeatExchange => AirOf(c, m),
                 ConditionKind.Force => "Force " + string.Join(", ",
                     new[] { (Name: x, Value: c.X), (Name: y, Value: c.Y) }.Where(f => f.Value != 0).Select(f => $"{f.Name}: {f.Value:G5}")),
                 _ when c.IsMoved => "Moved " + string.Join(", ",
                     new[] { (Name: x, Held: c.X, Value: c.MoveX), (Name: y, Held: c.Y, Value: c.MoveY) }.Where(d => d.Held != 0).Select(d => $"{d.Name}: {d.Value:G5}")),
                 _ => c.X != 0 && c.Y != 0 ? "Fixed" : "Fixed in " + (c.X != 0 ? x : y)
             };
-            if (c.Curve > 0) value += $" × {m.Curves[c.Curve - 1].Name}";
+            if (c.Curve > 0 && c.Kind != ConditionKind.HeatExchange) value += $" × {m.Curves[c.Curve - 1].Name}";
             string place = c.IsPoint ? $"point {c.First + 1}" : c.Count == 1 ? $"edge {c.First + 1}" : $"{c.Count} edges";
             return $"{value}   ·   outline {c.Contour + 1}, {place}";
         }

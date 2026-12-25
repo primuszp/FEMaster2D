@@ -22,29 +22,38 @@ namespace FEMaster.Form
                 return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.boxes.Select(b => Parse(b.Text).Value).ToArray() : null;
         }
 
-        /// <summary>Asks for the numbers of a load and the time curve it follows (0 = none). The last choice opens the curves, which returns the new names. Optional fields may be empty, which is NaN.</summary>
-        public static (double[] Values, int Curve)? AskWithCurve(IWin32Window owner, string title, string[] curves, int curve, Func<string[]> editCurves, bool optional, params (string Label, double Value)[] fields)
+        /// <summary>Asks for the numbers of a load and the time curve it follows (0 = none). The last choice opens the curves, which returns the new names. Optional fields may be empty, which is NaN. Weather makes a curve and the numbers that belong to it.</summary>
+        public static (double[] Values, int Curve)? AskWithCurve(IWin32Window owner, string title, string[] curves, int curve, Func<string[]> editCurves, bool optional,
+            Func<(double[] Values, string[] Names)?> weather, params (string Label, double Value)[] fields)
         {
             using (var dialog = new ValueDialog(title, fields, optional))
             {
-                dialog.AddCurves(curves, curve, editCurves);
+                dialog.AddCurves(curves, curve, editCurves, weather);
                 return dialog.ShowDialog(owner) == DialogResult.OK ? (dialog.boxes.Select(b => Parse(b.Text) ?? double.NaN).ToArray(), dialog.curveBox.SelectedIndex) : null;
             }
         }
 
-        private void AddCurves(string[] curves, int curve, Func<string[]> edit)
+        private void AddCurves(string[] curves, int curve, Func<string[]> edit, Func<(double[] Values, string[] Names)?> weather)
         {
             var table = (TableLayoutPanel)Controls[0];
             curveBox = Theme.Choice("Changes with time");
             var label = new Label { Text = "Changes with time", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 12, 6) };
             Fill(curves, curve);
-            int last = curve;
+            int last = curve, count = curves.Length;
             curveBox.SelectionChangeCommitted += (s, e) =>
             {
                 if (curveBox.SelectedIndex == curveBox.Items.Count - 1)
                 {
-                    int before = curveBox.Items.Count - 2;
-                    if (edit() is { } names) Fill(names, names.Length > before ? names.Length : 0);
+                    if (edit() is { } names) Fill(names, names.Length > count ? names.Length : 0);
+                    else curveBox.SelectedIndex = last;
+                }
+                else if (curveBox.SelectedIndex > count)
+                {
+                    if (weather() is { } made)
+                    {
+                        Fill(made.Names, made.Names.Length);
+                        for (int i = 0; i < boxes.Length; i++) boxes[i].Text = made.Values[i].ToString("R", CultureInfo.CurrentCulture);
+                    }
                     else curveBox.SelectedIndex = last;
                 }
                 last = curveBox.SelectedIndex;
@@ -56,9 +65,11 @@ namespace FEMaster.Form
 
             void Fill(string[] names, int selected)
             {
+                count = names.Length;
                 curveBox.Items.Clear();
                 curveBox.Items.Add("No");
                 curveBox.Items.AddRange(names);
+                if (weather != null) curveBox.Items.Add("Weather of a day...");
                 curveBox.Items.Add("New curve...");
                 curveBox.SelectedIndex = selected;
             }
